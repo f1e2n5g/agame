@@ -1,0 +1,16 @@
+{
+  // Dedicated realtime Worker for agame multiplayer (presence + chat).
+  // Kept separate from the Pages deploy so the existing site is untouched.
+  "name": "agame-realtime",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-06-01",
+  "observability": { "enabled": true },
+
+  // WorldRoom Durable Object holds the connected players for one world/room.
+  "durable_objects": {
+    "bindings": [{ "name": "WORLD_ROOM", "class_name": "WorldRoom" }]
+  },
+
+  // SQLite-backed DO class — required to run Durable Objects on the Workers FREE plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorldRoom"] }]
+}

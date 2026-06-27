@@ -1,0 +1,8 @@
+{
+  "name": "Prontera Plaza Explorer",
+  "description": "A beautiful 3D third-person explorer game inspired by classical square plazas. Built using pure Three.js, featuring responsive WASD controls, smooth camera tracking, collision walls, retro ambient synthesizers, and procedural scenery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1008 @@
+import * as THREE from 'three';
+
+export interface CollisionObstacle {
+  type: 'cylinder' | 'box';
+  x: number;
+  z: number;
+  radius?: number; // for cylinder
+  width?: number;  // for box
+  depth?: number;  // for box
+  height?: number; // optional visual height (unused by the collision solver)
+}
+
+export class PlazaBuilder {
+  public obstacles: CollisionObstacle[] = [];
+  public lights: THREE.PointLight[] = [];
+  public npcMeshes: THREE.Group[] = [];
+  public animatedMeshes: { mesh: THREE.Mesh; type: string; param: number }[] = [];
+
+  constructor() {}
+
+  // Generates procedurally colored textures using HTML canvas
+  private createCobblestoneTexture(): THREE.CanvasTexture {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+
+    // Base dirt-gray
+    ctx.fillStyle = '#607d8b';
+    ctx.fillRect(0, 0, size, size);
+
+    // Draw stone blocks with mortar lines
+    ctx.strokeStyle = '#455a64';
+    ctx.lineWidth = 4;
+    
+    for (let i = 0; i < size; i += 32) {
+      for (let j = 0; j < size; j += 32) {
+        // Subtle variance in stone gray
+        const colorVal = Math.floor(96 + Math.random() * 40);
+        ctx.fillStyle = `rgb(${colorVal}, ${colorVal + 10}, ${colorVal + 20})`;
+        
+        // Draw stone shape
+        const offset = (Math.floor(j / 32) % 2) * 16;
+        const x = (i + offset) % size;
+        const y = j;
+
+        ctx.fillRect(x + 2, y + 2, 28, 28);
+        ctx.strokeRect(x + 2, y + 2, 28, 28);
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(16, 16);
+    return texture;
+  }
+
+  private createStoneBrickTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#78909c';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#37474f';
+    ctx.lineWidth = 3;
+
+    for (let y = 0; y < 256; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+
+      const offset = (Math.floor(y / 32) % 2) * 32;
+      for (let x = 0; x < 256 + 32; x += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x - offset, y);
+        ctx.lineTo(x - offset, y + 32);
+        ctx.stroke();
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    return texture;
+  }
+
+  private createStripedTexture(color1: string, color2: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = color1;
+    ctx.fillRect(0, 0, 128, 128);
+
+    ctx.fillStyle = color2;
+    for (let x = 0; x < 128; x += 32) {
+      ctx.fillRect(x, 0, 16, 128);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    return texture;
+  }
+
+  private createWoodPlanksTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    // Warm wood brown
+    ctx.fillStyle = '#8d6e63';
+    ctx.fillRect(0, 0, 256, 256);
+
+    ctx.strokeStyle = '#4e342e';
+    ctx.lineWidth = 2;
+
+    for (let y = 0; y < 256; y += 32) {
+      ctx.fillStyle = `rgb(${110 + Math.random() * 20}, ${80 + Math.random() * 15}, ${50})`;
+      ctx.fillRect(0, y, 256, 32);
+      
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+
+      const offset = (Math.floor(y / 32) % 2) * 64;
+      for (let x = 0; x < 256 + 64; x += 128) {
+        ctx.beginPath();
+        ctx.moveTo(x - offset, y);
+        ctx.lineTo(x - offset, y + 32);
+        ctx.stroke();
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    return texture;
+  }
+
+  private createBannerTexture(label: string, bg: string, fg = '#ffffff'): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(0, 0, canvas.width, 14);
+    ctx.fillRect(0, canvas.height - 14, canvas.width, 14);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 46px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  private createNpcFigure(
+    scene: THREE.Scene,
+    x: number,
+    z: number,
+    rotationY: number,
+    colors: { body: number; trim: number; accent: number; hair: number }
+  ) {
+    const npc = new THREE.Group();
+    npc.position.set(x, 0, z);
+    npc.rotation.y = rotationY;
+
+    const bodyMat = new THREE.MeshToonMaterial({ color: colors.body, });
+    const trimMat = new THREE.MeshToonMaterial({ color: colors.trim, });
+    const accentMat = new THREE.MeshToonMaterial({ color: colors.accent, });
+    const skinMat = new THREE.MeshToonMaterial({ color: 0xffddb0, });
+    const hairMat = new THREE.MeshToonMaterial({ color: colors.hair, });
+
+    const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 1.1, 10), bodyMat);
+    robe.position.y = 0.68;
+    robe.castShadow = true;
+    robe.receiveShadow = true;
+    npc.add(robe);
+
+    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.08), trimMat);
+    sash.position.set(0, 0.8, 0.34);
+    sash.castShadow = true;
+    npc.add(sash);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), skinMat);
+    head.position.y = 1.38;
+    head.castShadow = true;
+    npc.add(head);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.255, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), hairMat);
+    hair.position.y = 1.5;
+    hair.castShadow = true;
+    npc.add(hair);
+
+    const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 0.12, 12), accentMat);
+    hat.position.y = 1.62;
+    hat.castShadow = true;
+    npc.add(hat);
+
+    const armGeo = new THREE.CylinderGeometry(0.07, 0.06, 0.6, 8);
+    [-1, 1].forEach((side) => {
+      const arm = new THREE.Mesh(armGeo, bodyMat);
+      arm.position.set(side * 0.42, 0.92, 0.05);
+      arm.rotation.z = side * 0.28;
+      arm.castShadow = true;
+      npc.add(arm);
+    });
+
+    const moodOrb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshToonMaterial({
+      color: colors.accent,
+      emissive: colors.accent,
+      emissiveIntensity: 0.65,
+      }));
+    moodOrb.position.set(0, 1.95, 0);
+    npc.add(moodOrb);
+    this.animatedMeshes.push({ mesh: moodOrb, type: 'npc_orb', param: Math.random() * Math.PI * 2 });
+
+    scene.add(npc);
+  }
+
+  private createCrateStack(scene: THREE.Scene, x: number, z: number, woodMaterial: THREE.Material, count = 3) {
+    for (let i = 0; i < count; i++) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.75), woodMaterial);
+      crate.position.set(x + (i % 2) * 0.62, 0.28 + Math.floor(i / 2) * 0.56, z + (i % 2) * 0.2);
+      crate.rotation.y = (i * Math.PI) / 9;
+      crate.castShadow = true;
+      crate.receiveShadow = true;
+      scene.add(crate);
+    }
+    this.obstacles.push({ type: 'box', x: x + 0.3, z, width: 1.5, depth: 1.1 });
+  }
+
+  private createBench(scene: THREE.Scene, x: number, z: number, rotationY: number, woodMaterial: THREE.Material) {
+    const bench = new THREE.Group();
+    bench.position.set(x, 0, z);
+    bench.rotation.y = rotationY;
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 0.5), woodMaterial);
+    seat.position.y = 0.55;
+    seat.castShadow = true;
+    seat.receiveShadow = true;
+    bench.add(seat);
+
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.65, 0.16), woodMaterial);
+    back.position.set(0, 0.92, -0.32);
+    back.rotation.x = -0.14;
+    back.castShadow = true;
+    bench.add(back);
+
+    [-0.8, 0.8].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 0.14), woodMaterial);
+      leg.position.set(lx, 0.27, 0.12);
+      leg.castShadow = true;
+      bench.add(leg);
+    });
+
+    scene.add(bench);
+    this.obstacles.push({ type: 'box', x, z, width: Math.abs(Math.sin(rotationY)) > 0.5 ? 0.8 : 2.4, depth: Math.abs(Math.sin(rotationY)) > 0.5 ? 2.4 : 0.8 });
+  }
+
+  private createCrystalCluster(scene: THREE.Scene, x: number, z: number, color: number) {
+    const cluster = new THREE.Group();
+    cluster.position.set(x, 0, z);
+    const mat = new THREE.MeshToonMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.88,
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.16 + i * 0.02, 0.65 + i * 0.12, 5), mat);
+      shard.position.set(Math.cos(i * 1.3) * 0.35, 0.35 + i * 0.04, Math.sin(i * 1.3) * 0.35);
+      shard.rotation.z = (i - 2) * 0.12;
+      shard.castShadow = true;
+      cluster.add(shard);
+    }
+
+    scene.add(cluster);
+    this.animatedMeshes.push({ mesh: cluster as unknown as THREE.Mesh, type: 'crystal_cluster', param: Math.random() * Math.PI * 2 });
+    this.obstacles.push({ type: 'cylinder', x, z, radius: 0.55 });
+  }
+
+  // Build the whole 3D world onto the scene
+  public buildForestWorld(scene: THREE.Scene, offsetX: number, offsetZ: number) {
+    const forestGroup = new THREE.Group();
+    forestGroup.position.set(offsetX, 0, offsetZ);
+    scene.add(forestGroup);
+
+    const grassMat = new THREE.MeshToonMaterial({ color: 0x4caf50 });
+    const dirtMat = new THREE.MeshToonMaterial({ color: 0x795548 });
+    const woodMat = new THREE.MeshToonMaterial({ color: 0x5d4037 });
+    const leafMat = new THREE.MeshToonMaterial({ color: 0x2e7d32 });
+
+    // Ground
+    const groundGeo = new THREE.CylinderGeometry(40, 40, 2, 32);
+    const ground = new THREE.Mesh(groundGeo, grassMat);
+    ground.position.y = -1;
+    ground.receiveShadow = true;
+    forestGroup.add(ground);
+
+    // Path
+    const pathGeo = new THREE.BoxGeometry(6, 0.1, 40);
+    const path = new THREE.Mesh(pathGeo, dirtMat);
+    path.position.y = 0.05;
+    path.receiveShadow = true;
+    forestGroup.add(path);
+
+    // Forest portal
+    this.createPortal(forestGroup, 0, 0); // Put portal in center of forest
+
+    // Trees
+    for (let i = 0; i < 60; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 6 + Math.random() * 32; // Keep off path
+      const tx = Math.cos(angle) * radius;
+      const tz = Math.sin(angle) * radius;
+
+      const tree = new THREE.Group();
+      tree.position.set(tx, 0, tz);
+      
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.6, 2.5, 6), woodMat);
+      trunk.position.y = 1.25;
+      trunk.castShadow = true;
+      tree.add(trunk);
+
+      const leaves = new THREE.Mesh(new THREE.SphereGeometry(2.0, 7, 7), leafMat);
+      leaves.position.y = 3.2;
+      leaves.castShadow = true;
+      tree.add(leaves);
+
+      forestGroup.add(tree);
+      this.obstacles.push({ type: 'cylinder', x: offsetX + tx, z: offsetZ + tz, radius: 0.8, height: 5 });
+    }
+
+    // A lonely NPC in the forest
+    this.createNpcFigure(scene, offsetX + 5, offsetZ + 5, -Math.PI/4, { body: 0x000000, trim: 0x333333, accent: 0x111111, hair: 0xaaaaaa });
+  }
+
+  public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {
+    this.obstacles = [];
+    this.lights = [];
+    this.animatedMeshes = [];
+
+    // Materials
+    const cobbleTex = this.createCobblestoneTexture();
+    const groundMaterial = new THREE.MeshToonMaterial({
+      map: cobbleTex,
+      });
+
+    const stoneBrickTex = this.createStoneBrickTexture();
+    const stoneWallMaterial = new THREE.MeshToonMaterial({
+      map: stoneBrickTex,
+      });
+
+    const woodPlankTex = this.createWoodPlanksTexture();
+    const woodMaterial = new THREE.MeshToonMaterial({
+      map: woodPlankTex,
+      });
+
+    const roofRedMaterial = new THREE.MeshToonMaterial({
+      color: 0xc62828, // medieval red-shingle roof tiles
+      });
+
+    const foliageGreenMaterial = new THREE.MeshToonMaterial({
+      color: 0x2e7d32, // rich forest green
+      });
+
+    const waterMaterial = new THREE.MeshToonMaterial({
+      color: 0x00b0ff, // glowing aqua-blue water
+      transparent: true,
+      opacity: 0.8,
+      });
+
+    const borderGoldMaterial = new THREE.MeshToonMaterial({
+      color: 0xffb300,
+      });
+
+    const grassMaterial = new THREE.MeshToonMaterial({ color: 0x2f7d46, });
+    const flowerMaterial = new THREE.MeshToonMaterial({ color: 0xf06292, });
+    const shrineMaterial = new THREE.MeshToonMaterial({ color: 0x5c6bc0, });
+
+    // 1. PLAZA FLOOR
+    const groundGeo = new THREE.PlaneGeometry(80, 80);
+    const ground = new THREE.Mesh(groundGeo, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // District paving bands and garden islands make the map read as a city plaza.
+    const districtMat = new THREE.MeshToonMaterial({
+      color: 0x78909c,
+      transparent: true,
+      opacity: 0.62,
+    });
+    const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(74, 7.5), districtMat);
+    mainRoad.rotation.x = -Math.PI / 2;
+    mainRoad.position.y = 0.012;
+    mainRoad.receiveShadow = true;
+    scene.add(mainRoad);
+
+    const crossRoad = mainRoad.clone();
+    crossRoad.rotation.z = Math.PI / 2;
+    scene.add(crossRoad);
+
+    const gardenCoords = [
+      { x: -20, z: -20 }, { x: 20, z: -20 }, { x: -20, z: 20 }, { x: 20, z: 20 },
+    ];
+    gardenCoords.forEach((coord, idx) => {
+      const garden = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.5, 0.16, 16), grassMaterial);
+      garden.position.set(coord.x, 0.09, coord.z);
+      garden.castShadow = true;
+      garden.receiveShadow = true;
+      scene.add(garden);
+
+      const flowers = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.08, 5, 24), flowerMaterial);
+      flowers.position.set(coord.x, 0.22, coord.z);
+      flowers.rotation.x = -Math.PI / 2;
+      flowers.rotation.z = idx * 0.4;
+      scene.add(flowers);
+    });
+
+    // Boundary walls (Keeps player inside 40x40 area)
+    this.obstacles.push({ type: 'box', x: 0, z: -40, width: 80, depth: 2 });
+    this.obstacles.push({ type: 'box', x: 0, z: 40, width: 80, depth: 2 });
+    this.obstacles.push({ type: 'box', x: -40, z: 0, width: 2, depth: 80 });
+    this.obstacles.push({ type: 'box', x: 40, z: 0, width: 2, depth: 80 });
+
+    // Decorative outer ring wall
+    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 6) {
+      const radius = 38;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+
+      // Outer pillars
+      const pillarGeo = new THREE.CylinderGeometry(0.6, 0.8, 4, 8);
+      const pillar = new THREE.Mesh(pillarGeo, stoneWallMaterial);
+      pillar.position.set(x, 2, z);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      scene.add(pillar);
+
+      this.obstacles.push({ type: 'cylinder', x, z, radius: 0.8 });
+
+      // Link walls between pillars (except for North/South/East/West entryways)
+      const absAngle = Math.abs(angle % (Math.PI / 2));
+      if (absAngle > 0.15) {
+        const nextAngle = angle + Math.PI / 6;
+        const nx = Math.cos((angle + nextAngle) / 2) * radius;
+        const nz = Math.sin((angle + nextAngle) / 2) * radius;
+
+        const wallGeo = new THREE.BoxGeometry(4, 1.2, 0.4);
+        const wall = new THREE.Mesh(wallGeo, stoneWallMaterial);
+        wall.position.set(nx, 0.6, nz);
+        wall.rotation.y = -((angle + nextAngle) / 2) + Math.PI / 2;
+        wall.castShadow = true;
+        scene.add(wall);
+        
+        this.obstacles.push({ type: 'box', x: nx, z: nz, width: 4.2, depth: 0.5 });
+      }
+    }
+
+    // 2. CENTRAL THREE-TIERED STONE FOUNTAIN
+    const fountainGroup = new THREE.Group();
+    fountainGroup.position.set(0, 0, 0);
+
+    // Basin rim
+    const outerBasinGeo = new THREE.CylinderGeometry(4.0, 4.2, 0.6, 12);
+    const outerBasin = new THREE.Mesh(outerBasinGeo, stoneWallMaterial);
+    outerBasin.position.y = 0.3;
+    outerBasin.castShadow = true;
+    fountainGroup.add(outerBasin);
+
+    // Inner water surface
+    const waterGeo = new THREE.CylinderGeometry(3.8, 3.8, 0.4, 12);
+    const water = new THREE.Mesh(waterGeo, waterMaterial);
+    water.position.y = 0.4;
+    fountainGroup.add(water);
+
+    // Central Pillar / Pedestal
+    const fountainPedGeo = new THREE.CylinderGeometry(0.8, 1.1, 1.8, 8);
+    const fountainPed = new THREE.Mesh(fountainPedGeo, stoneWallMaterial);
+    fountainPed.position.y = 1.2;
+    fountainPed.castShadow = true;
+    fountainGroup.add(fountainPed);
+
+    // Second Tier bowl
+    const middleBowlGeo = new THREE.CylinderGeometry(2.0, 1.2, 0.5, 12);
+    const middleBowl = new THREE.Mesh(middleBowlGeo, stoneWallMaterial);
+    middleBowl.position.y = 2.0;
+    middleBowl.castShadow = true;
+    fountainGroup.add(middleBowl);
+
+    const midWaterGeo = new THREE.CylinderGeometry(1.8, 1.8, 0.1, 12);
+    const midWater = new THREE.Mesh(midWaterGeo, waterMaterial);
+    midWater.position.y = 2.2;
+    fountainGroup.add(midWater);
+
+    // Top spout
+    const topSpoutGeo = new THREE.CylinderGeometry(0.3, 0.5, 0.8, 8);
+    const topSpout = new THREE.Mesh(topSpoutGeo, stoneWallMaterial);
+    topSpout.position.y = 2.6;
+    fountainGroup.add(topSpout);
+
+    scene.add(fountainGroup);
+    this.obstacles.push({ type: 'cylinder', x: 0, z: 0, radius: 4.1 });
+
+    // Water particles (Procedural anims)
+    const particleGeo = new THREE.SphereGeometry(0.12, 4, 4);
+    for (let i = 0; i < 20; i++) {
+      const p = new THREE.Mesh(particleGeo, waterMaterial);
+      // Give initial random pos spraying from the top spout
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 0.3 + Math.random() * 1.5;
+      p.position.set(
+        Math.cos(angle) * radius,
+        1.5 + Math.random() * 1.3,
+        Math.sin(angle) * radius
+      );
+      scene.add(p);
+      this.animatedMeshes.push({ mesh: p, type: 'fountain_particle', param: Math.random() * Math.PI * 2 });
+    }
+
+    // 3. FOUR MAJESTIC STONE CORNER TOWERS
+    const towerCoords = [
+      { x: -25, z: -25 },
+      { x: 25, z: -25 },
+      { x: -25, z: 25 },
+      { x: 25, z: 25 },
+    ];
+
+    towerCoords.forEach((coord, i) => {
+      const tower = new THREE.Group();
+      tower.position.set(coord.x, 0, coord.z);
+
+      // Main tower cylinder
+      const baseCylGeo = new THREE.CylinderGeometry(2.5, 2.7, 10, 10);
+      const baseCyl = new THREE.Mesh(baseCylGeo, stoneWallMaterial);
+      baseCyl.position.y = 5;
+      baseCyl.castShadow = true;
+      baseCyl.receiveShadow = true;
+      tower.add(baseCyl);
+
+      // Wooden Trim ring
+      const trimGeo = new THREE.CylinderGeometry(2.7, 2.7, 0.5, 10);
+      const trim = new THREE.Mesh(trimGeo, woodMaterial);
+      trim.position.y = 10;
+      trim.castShadow = true;
+      tower.add(trim);
+
+      // Tower top deck / crenellations
+      const battlementsGeo = new THREE.CylinderGeometry(2.9, 2.6, 1.2, 10);
+      const battlements = new THREE.Mesh(battlementsGeo, stoneWallMaterial);
+      battlements.position.y = 10.8;
+      battlements.castShadow = true;
+      tower.add(battlements);
+
+      // Pointy conical medieval roof
+      const roofGeo = new THREE.ConeGeometry(3.3, 4, 10);
+      const roof = new THREE.Mesh(roofGeo, roofRedMaterial);
+      roof.position.y = 13.4;
+      roof.castShadow = true;
+      tower.add(roof);
+
+      // Golden spire banner pole
+      const poleGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.0, 4);
+      const pole = new THREE.Mesh(poleGeo, borderGoldMaterial);
+      pole.position.y = 16;
+      tower.add(pole);
+
+      const bannerGeo = new THREE.BoxGeometry(1.2, 0.4, 0.04);
+      const banner = new THREE.Mesh(bannerGeo, new THREE.MeshToonMaterial({
+        color: i % 2 === 0 ? 0x0d47a1 : 0xd50000, // alternating blue and red flags
+        }));
+      banner.position.set(0.6, 16.5, 0);
+      tower.add(banner);
+
+      scene.add(tower);
+      this.obstacles.push({ type: 'cylinder', x: coord.x, z: coord.z, radius: 2.8 });
+    });
+
+    // 4. COLORFUL MARKET STALLS (NPC stations)
+    // Kafra Staff Station (East)
+    this.createMarketStall(scene, 18, 0, Math.PI / 2, 'Kafra', '#e91e63', '#ffffff', woodMaterial);
+    this.createNpcFigure(scene, 17.2, 1.9, -Math.PI / 2, { body: 0xe91e63, trim: 0xffffff, accent: 0xffc1e3, hair: 0x4a1f2d });
+    // Potion Merchant Stall (West)
+    this.createMarketStall(scene, -18, 0, -Math.PI / 2, 'Alchemist', '#4caf50', '#ffffff', woodMaterial);
+    this.createNpcFigure(scene, -17.2, -1.9, Math.PI / 2, { body: 0x2e7d32, trim: 0xa7ffeb, accent: 0x00e676, hair: 0x263238 });
+    // Equipment Stall (North)
+    this.createMarketStall(scene, 0, -18, 0, 'Blacksmith', '#ff9800', '#212121', woodMaterial);
+    this.createNpcFigure(scene, 1.9, -17.2, Math.PI, { body: 0xef6c00, trim: 0xffd54f, accent: 0xff8f00, hair: 0x3e2723 });
+    
+    // Commander (North Gate / Center-North)
+    this.createNpcFigure(scene, 0, 12, 0, { body: 0x1565c0, trim: 0xffb300, accent: 0x0d47a1, hair: 0xd7ccc8 });
+    // Scholar (North-West)
+    this.createNpcFigure(scene, -12, 25, Math.PI / 4, { body: 0x3f51b5, trim: 0x9c27b0, accent: 0x7e57c2, hair: 0xe0e0e0 });
+    // Wanderer (South-East / Corner)
+    this.createNpcFigure(scene, 22, 22, -Math.PI / 4, { body: 0x263238, trim: 0x37474f, accent: 0x212121, hair: 0x000000 });
+
+    const signSpecs = [
+      { x: 18, z: 3.3, rot: Math.PI / 2, label: '卡普拉', bg: '#c2185b' },
+      { x: -18, z: -3.3, rot: -Math.PI / 2, label: '藥水', bg: '#2e7d32' },
+      { x: 3.3, z: -18, rot: 0, label: '鐵匠', bg: '#ef6c00' },
+      { x: -3, z: 12, rot: 0, label: '禁衛軍', bg: '#1565c0' },
+    ];
+    signSpecs.forEach((spec) => {
+      const sign = new THREE.Group();
+      sign.position.set(spec.x, 0, spec.z);
+      sign.rotation.y = spec.rot;
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.1, 6), woodMaterial);
+      pole.position.y = 1.05;
+      pole.castShadow = true;
+      sign.add(pole);
+
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 0.06), new THREE.MeshToonMaterial({
+        map: this.createBannerTexture(spec.label, spec.bg),
+        }));
+      board.position.y = 1.85;
+      board.castShadow = true;
+      sign.add(board);
+
+      scene.add(sign);
+    });
+
+    this.createCrateStack(scene, 21.5, -2.6, woodMaterial, 4);
+    this.createCrateStack(scene, -21.7, 2.8, woodMaterial, 3);
+    this.createBench(scene, -7, 17, 0, woodMaterial);
+    this.createBench(scene, 7, 17, 0, woodMaterial);
+    this.createBench(scene, -17, -7, Math.PI / 2, woodMaterial);
+    this.createBench(scene, 17, -7, Math.PI / 2, woodMaterial);
+
+    const shrine = new THREE.Group();
+    shrine.position.set(0, 0, 18);
+    const shrineBase = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.5, 12), stoneWallMaterial);
+    shrineBase.position.y = 0.25;
+    shrineBase.castShadow = true;
+    shrineBase.receiveShadow = true;
+    shrine.add(shrineBase);
+    const shrineCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), shrineMaterial);
+    shrineCrystal.position.y = 1.3;
+    shrineCrystal.castShadow = true;
+    shrine.add(shrineCrystal);
+    const shrineLight = new THREE.PointLight(0x7986cb, 1.4, 8, 1.4);
+    shrineLight.position.y = 1.6;
+    shrine.add(shrineLight);
+    this.lights.push(shrineLight);
+    scene.add(shrine);
+    this.animatedMeshes.push({ mesh: shrineCrystal, type: 'shrine_crystal', param: 0 });
+    this.obstacles.push({ type: 'cylinder', x: 0, z: 18, radius: 1.8 });
+
+    this.createCrystalCluster(scene, -31, 17, 0x7c4dff);
+    this.createCrystalCluster(scene, 31, -17, 0x00bcd4);
+    this.createCrystalCluster(scene, 18, 25, 0xffca28);
+
+    // 5. DECORATIVE STREET LAMPS (With point lights!)
+    const lampCoords = [
+      { x: -8, z: -8 },
+      { x: 8, z: -8 },
+      { x: -8, z: 8 },
+      { x: 8, z: 8 },
+      { x: -22, z: 0 },
+      { x: 22, z: 0 },
+      { x: 0, z: -22 },
+      { x: 0, z: 22 },
+    ];
+
+    lampCoords.forEach((coord, i) => {
+      const lamp = new THREE.Group();
+      lamp.position.set(coord.x, 0, coord.z);
+
+      // Base post
+      const postGeo = new THREE.CylinderGeometry(0.08, 0.15, 3.2, 6);
+      const post = new THREE.Mesh(postGeo, woodMaterial);
+      post.position.y = 1.6;
+      post.castShadow = true;
+      lamp.add(post);
+
+      // Gold cap
+      const capGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.15, 6);
+      const cap = new THREE.Mesh(capGeo, borderGoldMaterial);
+      cap.position.y = 3.25;
+      lamp.add(cap);
+
+      // Glass housing (semi-transparent)
+      const glassGeo = new THREE.CylinderGeometry(0.18, 0.12, 0.4, 6);
+      const glass = new THREE.Mesh(glassGeo, new THREE.MeshToonMaterial({
+        color: 0xfff9c4,
+        transparent: true,
+        opacity: 0.6,
+        }));
+      glass.position.y = 3.5;
+      lamp.add(glass);
+
+      // Iron roof cap
+      const lampRoofGeo = new THREE.ConeGeometry(0.3, 0.25, 6);
+      const lampRoof = new THREE.Mesh(lampRoofGeo, borderGoldMaterial);
+      lampRoof.position.y = 3.8;
+      lamp.add(lampRoof);
+
+      // POINT LIGHT for awesome shadows and night vibe!
+      const light = new THREE.PointLight(0xffb300, 1.8, 12, 1.2);
+      light.position.set(0, 3.5, 0);
+      light.castShadow = shadowsEnabled;
+      light.shadow.bias = -0.002;
+      light.shadow.mapSize.width = 512;
+      light.shadow.mapSize.height = 512;
+      
+      lamp.add(light);
+      this.lights.push(light);
+
+      scene.add(lamp);
+      this.obstacles.push({ type: 'cylinder', x: coord.x, z: coord.z, radius: 0.4 });
+    });
+
+    // 6. BEAUTIFUL PROCEDURAL NATURE (Trees & Bushes)
+    const treeCoords = [
+      { x: -14, z: -14, s: 1.0 },
+      { x: 14, z: -14, s: 1.1 },
+      { x: -14, z: 14, s: 0.95 },
+      { x: 14, z: 14, s: 1.05 },
+      { x: -30, z: -10, s: 1.2 },
+      { x: -30, z: 10, s: 1.15 },
+      { x: 30, z: -10, s: 1.2 },
+      { x: 30, z: 10, s: 1.1 },
+      { x: -10, z: -30, s: 1.3 },
+      { x: 10, z: -30, s: 1.05 },
+      { x: -10, z: 30, s: 1.25 },
+      { x: 10, z: 30, s: 1.2 },
+    ];
+
+    treeCoords.forEach((coord) => {
+      const tree = new THREE.Group();
+      tree.position.set(coord.x, 0, coord.z);
+      tree.scale.set(coord.s, coord.s, coord.s);
+
+      // Trunk
+      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.4, 2.5, 6);
+      const trunk = new THREE.Mesh(trunkGeo, woodMaterial);
+      trunk.position.y = 1.25;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      tree.add(trunk);
+
+      // Stylized foliage (Stacked green spheres)
+      const fol1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.6, 1), foliageGreenMaterial);
+      fol1.position.y = 3.0;
+      fol1.castShadow = true;
+      tree.add(fol1);
+
+      const fol2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2, 1), foliageGreenMaterial);
+      fol2.position.set(0, 4.3, 0);
+      fol2.castShadow = true;
+      tree.add(fol2);
+
+      const fol3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9, 1), foliageGreenMaterial);
+      fol3.position.set(0.6, 3.5, 0.4);
+      fol3.castShadow = true;
+      tree.add(fol3);
+
+      scene.add(tree);
+      this.obstacles.push({ type: 'cylinder', x: coord.x, z: coord.z, radius: 1.0 });
+    });
+
+    // Low floor bushes
+    const bushCoords = [
+      { x: -5, z: -12 }, { x: 5, z: -12 }, { x: -12, z: -5 }, { x: -12, z: 5 },
+      { x: 12, z: -5 }, { x: 12, z: 5 }, { x: -5, z: 12 }, { x: 5, z: 12 },
+    ];
+    bushCoords.forEach((coord) => {
+      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.7, 1), foliageGreenMaterial);
+      bush.position.set(coord.x, 0.35, coord.z);
+      bush.scale.set(1 + Math.random() * 0.3, 0.8 + Math.random() * 0.4, 1 + Math.random() * 0.3);
+      bush.castShadow = true;
+      scene.add(bush);
+      // Small bushes can walk through or stand on, no heavy obstacle collision needed!
+    });
+
+    // 7. MYSTICAL CYAN TELEPORT PORTAL (Active zone)
+    this.createPortal(scene, 0, 32);
+  }
+
+  public createPortal(parent: THREE.Object3D, x: number, z: number) {
+    const portal = new THREE.Group();
+    portal.position.set(x, 0, z); // Portal location
+    
+    // Outer stone ring flat on floor
+    const portalRingGeo = new THREE.RingGeometry(2.4, 2.8, 16);
+    const borderGoldMaterial = new THREE.MeshToonMaterial({ color: 0xffd54f });
+    const portalRing = new THREE.Mesh(portalRingGeo, borderGoldMaterial);
+    portalRing.rotation.x = -Math.PI / 2;
+    portalRing.position.y = 0.05;
+    portalRing.receiveShadow = true;
+    portal.add(portalRing);
+
+    // Glowing swirl portal disk
+    const swirlGeo = new THREE.RingGeometry(0.1, 2.3, 16);
+    const swirlMat = new THREE.MeshBasicMaterial({
+      color: 0x00e5ff, // bright cyan glow
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.6,
+    });
+    const swirl = new THREE.Mesh(swirlGeo, swirlMat);
+    swirl.rotation.x = -Math.PI / 2;
+    swirl.position.y = 0.06;
+    portal.add(swirl);
+    this.animatedMeshes.push({ mesh: swirl, type: 'portal_swirl', param: 0 });
+
+    // Floating glowing glyphs / prisms
+    const prismGeo = new THREE.ConeGeometry(0.15, 0.5, 4);
+    const prismMat = new THREE.MeshToonMaterial({
+      color: 0x00e5ff,
+      emissive: 0x00e5ff,
+      emissiveIntensity: 0.8,
+    });
+    
+    for (let j = 0; j < 5; j++) {
+      const prism = new THREE.Mesh(prismGeo, prismMat);
+      const angle = (j / 5) * Math.PI * 2;
+      prism.position.set(
+        Math.cos(angle) * 2.0,
+        0.8,
+        Math.sin(angle) * 2.0
+      );
+      portal.add(prism);
+      this.animatedMeshes.push({ mesh: prism, type: 'portal_prism', param: angle });
+    }
+
+    // Portal ambient point light
+    const portalLight = new THREE.PointLight(0x00e5ff, 2.5, 10, 1.0);
+    portalLight.position.set(0, 1.5, 0);
+    portal.add(portalLight);
+    this.lights.push(portalLight);
+
+    parent.add(portal);
+  }
+
+  // Create a customized market stall prop
+  private createMarketStall(
+    scene: THREE.Scene,
+    x: number,
+    z: number,
+    rotationY: number,
+    name: string,
+    color1: string,
+    color2: string,
+    woodMaterial: THREE.Material
+  ) {
+    const stall = new THREE.Group();
+    stall.position.set(x, 0, z);
+    stall.rotation.y = rotationY;
+
+    // Wood counter
+    const counterGeo = new THREE.BoxGeometry(3.5, 1.0, 1.5);
+    const counter = new THREE.Mesh(counterGeo, woodMaterial);
+    counter.position.set(0, 0.5, 0);
+    counter.castShadow = true;
+    counter.receiveShadow = true;
+    stall.add(counter);
+
+    // Four corner canopy poles
+    const poleMat = new THREE.MeshToonMaterial({ color: 0x90a4ae });
+    const poleGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6);
+    
+    const polePositions = [
+      { x: -1.6, z: -0.6 },
+      { x: 1.6, z: -0.6 },
+      { x: -1.6, z: 0.6 },
+      { x: 1.6, z: 0.6 },
+    ];
+
+    polePositions.forEach((pos) => {
+      const pole = new THREE.Mesh(poleGeo, poleMat);
+      pole.position.set(pos.x, 1.4, pos.z);
+      pole.castShadow = true;
+      stall.add(pole);
+    });
+
+    // Canopy striped roof canvas
+    const stripeTex = this.createStripedTexture(color1, color2);
+    const canopyMat = new THREE.MeshToonMaterial({
+      map: stripeTex,
+      side: THREE.DoubleSide,
+    });
+
+    // Striped slanted roof
+    const canopyGeo = new THREE.BoxGeometry(3.9, 0.1, 1.8);
+    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+    canopy.position.set(0, 2.8, 0);
+    canopy.rotation.x = Math.PI / 18; // slight tilt forward
+    canopy.castShadow = true;
+    stall.add(canopy);
+
+    // Decorative products on the counter
+    const breadGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.4, 8);
+    breadGeo.rotateZ(Math.PI / 2);
+    const breadMat = new THREE.MeshToonMaterial({ color: 0xffb74d, });
+    const bread = new THREE.Mesh(breadGeo, breadMat);
+    bread.position.set(-1.0, 1.15, 0.1);
+    bread.castShadow = true;
+    stall.add(bread);
+
+    // Glass Potion bottles
+    const potionBaseGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.25, 6);
+    const potionNeckGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.15, 6);
+    
+    const potionColors = [0xe53935, 0x1e88e5, 0x43a047]; // HP, MP, Green
+    potionColors.forEach((color, idx) => {
+      const potGroup = new THREE.Group();
+      potGroup.position.set(0.4 + idx * 0.3, 1.0, -0.1);
+
+      const potBase = new THREE.Mesh(potionBaseGeo, new THREE.MeshToonMaterial({
+        color, transparent: true, opacity: 0.8
+      }));
+      potBase.castShadow = true;
+      potBase.position.y = 0.125;
+      potGroup.add(potBase);
+
+      const potNeck = new THREE.Mesh(potionNeckGeo, new THREE.MeshToonMaterial({
+        color: 0xffffff, }));
+      potNeck.position.y = 0.325;
+      potGroup.add(potNeck);
+
+      stall.add(potGroup);
+    });
+
+    scene.add(stall);
+
+    // Collision boundary (width: 3.8, depth: 1.8)
+    // Map bounds according to rotationY
+    const collisionWidth = Math.abs(Math.sin(rotationY)) > 0.5 ? 2.0 : 4.0;
+    const collisionDepth = Math.abs(Math.sin(rotationY)) > 0.5 ? 4.0 : 2.0;
+
+    this.obstacles.push({
+      type: 'box',
+      x,
+      z,
+      width: collisionWidth,
+      depth: collisionDepth,
+    });
+  }
+
+  // Animates moving water particles, spinning portals, etc.
+  public animateWorld(time: number, deltaTime: number) {
+
+    this.animatedMeshes.forEach((item) => {
+      if (item.type === 'fountain_particle') {
+        // Spray downwards
+        item.mesh.position.y -= deltaTime * 1.5;
+        // Float outwards radially based on angle
+        const angle = item.param;
+        const speed = 0.8;
+        item.mesh.position.x += Math.cos(angle) * deltaTime * speed;
+        item.mesh.position.z += Math.sin(angle) * deltaTime * speed;
+
+        // Reset particle if it falls too low
+        if (item.mesh.position.y < 0.4) {
+          item.mesh.position.set(
+            0,
+            2.6 + Math.random() * 0.4,
+            0
+          );
+        }
+      } else if (item.type === 'portal_swirl') {
+        // Rotate the portal disk
+        item.mesh.rotation.z += deltaTime * 0.8;
+        // Pulse scale
+        const scale = 1.0 + Math.sin(time * 3) * 0.05;
+        item.mesh.scale.set(scale, scale, 1);
+      } else if (item.type === 'portal_prism') {
+        // Spin and float prisms up and down
+        item.param += deltaTime * 1.2;
+        item.mesh.rotation.y += deltaTime * 1.5;
+        item.mesh.rotation.x += deltaTime * 0.5;
+        
+        // Circular path floating
+        const radius = 2.0 + Math.sin(time * 2) * 0.15;
+        const angle = item.param;
+        item.mesh.position.x = Math.cos(angle) * radius;
+        item.mesh.position.z = Math.sin(angle) * radius;
+        item.mesh.position.y = 0.8 + Math.sin(time * 3 + angle) * 0.25;
+      } else if (item.type === 'npc_orb') {
+        item.mesh.position.y = 1.95 + Math.sin(time * 2.4 + item.param) * 0.08;
+        item.mesh.rotation.y += deltaTime * 1.8;
+      } else if (item.type === 'shrine_crystal') {
+        item.mesh.rotation.y += deltaTime * 0.8;
+        item.mesh.position.y = 1.3 + Math.sin(time * 1.7) * 0.08;
+      } else if (item.type === 'crystal_cluster') {
+        item.mesh.rotation.y += deltaTime * 0.18;
+        item.mesh.position.y = Math.sin(time * 1.4 + item.param) * 0.04;
+      }
+    });
+  }
+}

@@ -1,0 +1,140 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background-color: #071016;
+  user-select: none;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+}
+
+@layer components {
+  .game-shell {
+    color: #f8fafc;
+    background:
+      radial-gradient(circle at 50% 15%, rgba(20, 184, 166, 0.16), transparent 34%),
+      linear-gradient(180deg, rgba(5, 10, 18, 0.18), rgba(5, 10, 18, 0.54));
+  }
+
+  .hud-panel {
+    border: 1px solid rgba(226, 232, 240, 0.16);
+    background: linear-gradient(180deg, rgba(8, 16, 24, 0.78), rgba(5, 10, 18, 0.68));
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+
+  .hud-title {
+    color: #cbd5e1;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .icon-button {
+    display: inline-flex;
+    width: 2rem;
+    height: 2rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.5rem;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.66);
+    color: #cbd5e1;
+    transition: border-color 160ms ease, background 160ms ease, color 160ms ease, transform 160ms ease;
+  }
+
+  .icon-button:hover {
+    border-color: rgba(94, 234, 212, 0.42);
+    background: rgba(15, 118, 110, 0.18);
+    color: #f8fafc;
+    transform: translateY(-1px);
+  }
+
+  .segmented {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 0.625rem;
+    background: rgba(2, 6, 23, 0.45);
+  }
+
+  .segmented-button {
+    min-height: 1.9rem;
+    border-radius: 0.45rem;
+    color: #94a3b8;
+    font-size: 0.68rem;
+    font-weight: 700;
+    transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .segmented-button:hover {
+    color: #e2e8f0;
+    background: rgba(148, 163, 184, 0.1);
+  }
+
+  .segmented-button[data-active="true"] {
+    color: #062d32;
+    background: linear-gradient(135deg, #67e8f9, #fcd34d);
+    box-shadow: 0 8px 18px rgba(8, 145, 178, 0.24);
+  }
+
+  .meter-track {
+    height: 0.55rem;
+    overflow: hidden;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(2, 6, 23, 0.7);
+  }
+
+  .input-field {
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(2, 6, 23, 0.58);
+    color: #e2e8f0;
+    outline: none;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .input-field:focus {
+    border-color: rgba(45, 212, 191, 0.72);
+    box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.16);
+  }
+
+  .range-field {
+    height: 0.28rem;
+    cursor: pointer;
+    border-radius: 999px;
+    accent-color: #2dd4bf;
+  }
+
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  }
+
+  .scroll-slim::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .scroll-slim::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.35);
+  }
+}
