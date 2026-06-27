@@ -32,6 +32,10 @@ import {
 } from 'lucide-react';
 import { CollectibleItem, GameController } from './components/GameController';
 import { CHARACTERS, CharacterKey } from './components/Character';
+import { CROPS, CROP_LIST } from './game/crops';
+import { SaveClient, SaveData } from './game/SaveClient';
+import { PlotView } from './game/FarmSystem';
+import { Sprout, Home, Trees, ShoppingBasket } from 'lucide-react';
 import { gameAudio } from './utils/AudioEngine';
 import { GameNPC, ChatMessage, GameQuest, TimeOfDay, GraphicQuality } from './types';
 import { isNpcId, NpcId, npcDialogueProfiles } from './npcDialogue';
@@ -328,6 +332,16 @@ export default function App() {
   // Companion pet
   const [petOn, setPetOn] = useState(true);
 
+  // --- Farm / Mossburrow ---
+  const [inHome, setInHome] = useState(false);
+  const [plotPrompt, setPlotPrompt] = useState<string | null>(null);
+  const [seeds, setSeeds] = useState<Record<string, number>>({ turnip: 3, carrot: 2 });
+  const [produce, setProduce] = useState<Record<string, number>>({});
+  const [selectedSeed, setSelectedSeed] = useState<string>('turnip');
+  const [farmExp, setFarmExp] = useState(0);
+  const saveClientRef = useRef<SaveClient | null>(null);
+  const saveLoadedRef = useRef(false);
+
   // Initialize Audio Synth volumes on component mount
   useEffect(() => {
     gameAudio.setMusicVolume(musicVolume);
@@ -408,6 +422,31 @@ export default function App() {
 
     // Summon the companion pet by default.
     game.setPet(true);
+
+    // Farm callbacks (registered once; refs keep handlers fresh).
+    game.setFarmCallbacks({
+      onPlotInteract: (i, v) => plotInteractRef.current(i, v),
+      onPromptChange: (t) => setPlotPrompt(t),
+      onSceneChange: (s) => setInHome(s === 'home'),
+    });
+
+    // Load persisted profile (D1 via /api/save, localStorage fallback).
+    const sc = new SaveClient(getGuestId());
+    saveClientRef.current = sc;
+    void sc.load().then((data) => {
+      if (data) {
+        if (data.nickname) { setPlayerName(data.nickname); game.setNickname(data.nickname); }
+        if (data.character) { setCharacter(data.character as CharacterKey); game.setCharacter(data.character as CharacterKey); }
+        if (typeof data.acorns === 'number') setZeny(data.acorns);
+        if (typeof data.exp === 'number') setFarmExp(data.exp);
+        if (typeof data.level === 'number') setLevel(data.level);
+        if (data.seeds) setSeeds(data.seeds);
+        if (data.produce) setProduce(data.produce);
+        if (data.plots) game.loadFarmState(data.plots);
+        if (data.pet === null) { setPetOn(false); game.setPet(false); }
+      }
+      saveLoadedRef.current = true;
+    });
 
     return () => {
       game.destroy();
@@ -554,6 +593,24 @@ export default function App() {
     gameControllerRef.current?.setActiveQuest(next ? next.id : null);
   }, [quests]);
 
+  // Auto-save persistent profile whenever it changes (after the initial load).
+  useEffect(() => {
+    if (!saveLoadedRef.current) return;
+    queueSave();
+  }, [zeny, seeds, produce, farmExp, level, character, playerName, petOn, inHome]);
+
+  // Flush a save when the tab is hidden / closed.
+  useEffect(() => {
+    const flush = () => saveClientRef.current?.save(buildSaveRef.current(), true);
+    const onVis = () => { if (document.hidden) flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
   // Helper trigger banner toast
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
@@ -596,6 +653,75 @@ export default function App() {
       appendSystemMessage(`時間已切換為：${label}。`);
     }
   };
+
+  // ---- Farm: enter/leave personal home ----
+  const handleToggleHome = () => {
+    const gc = gameControllerRef.current;
+    if (!gc) return;
+    if (gc.isHome()) gc.enterVillage();
+    else gc.enterHome();
+  };
+
+  // ---- Farm: plant / harvest on a plot ----
+  const handlePlotInteract = (index: number, view: PlotView) => {
+    const gc = gameControllerRef.current;
+    if (!gc) return;
+    if (view.crop && view.ready) {
+      const def = gc.harvestPlot(index);
+      if (def) {
+        setProduce((p) => ({ ...p, [def.id]: (p[def.id] ?? 0) + def.yieldQty }));
+        setZeny((z) => z + def.sellPrice * def.yieldQty);
+        setFarmExp((e) => e + def.exp);
+        triggerToast(`收成 ${def.name} ×${def.yieldQty}（+${def.sellPrice * def.yieldQty} 橡實）`);
+      }
+      return;
+    }
+    if (!view.crop) {
+      if ((seeds[selectedSeed] ?? 0) <= 0) {
+        triggerToast('沒有這種種子了，先去種子攤買吧！');
+        return;
+      }
+      if (gc.plantPlot(index, selectedSeed)) {
+        setSeeds((s) => ({ ...s, [selectedSeed]: (s[selectedSeed] ?? 0) - 1 }));
+        appendSystemMessage(`種下了 ${CROPS[selectedSeed].name}，耐心等它長大吧。`);
+      }
+    }
+  };
+
+  // ---- Farm: buy a seed from the stall ----
+  const buySeed = (cropId: string) => {
+    const def = CROPS[cropId];
+    if (!def) return;
+    if (zeny < def.seedCost) {
+      triggerToast('橡實不足，先去收成或賣東西吧。');
+      return;
+    }
+    setZeny((z) => z - def.seedCost);
+    setSeeds((s) => ({ ...s, [cropId]: (s[cropId] ?? 0) + 1 }));
+    setSelectedSeed(cropId);
+    gameAudio.playChime();
+  };
+
+  // ---- Persistence: build a snapshot + debounced save ----
+  const buildSaveData = (): SaveData => ({
+    v: 1,
+    nickname: playerName,
+    character,
+    acorns: zeny,
+    exp: farmExp,
+    level,
+    seeds,
+    produce,
+    plots: gameControllerRef.current?.getFarmState(),
+    pet: petOn ? 'slime' : null,
+  });
+  const buildSaveRef = useRef(buildSaveData);
+  buildSaveRef.current = buildSaveData;
+  const queueSave = () => saveClientRef.current?.save(buildSaveRef.current());
+
+  // Keep a fresh plot-interaction handler for the (once-registered) GC callback.
+  const plotInteractRef = useRef(handlePlotInteract);
+  plotInteractRef.current = handlePlotInteract;
 
   const handlePetToggle = () => {
     setPetOn((on) => {
@@ -855,11 +981,61 @@ export default function App() {
         </div>
       )}
 
-      {/* Multiplayer presence indicator */}
-      <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/80 px-3 py-1.5 text-[0.7rem] font-bold shadow-lg backdrop-blur">
-        <span className={`h-2 w-2 rounded-full ${online.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-        <span className="text-slate-200">{online.connected ? `線上 ${online.count + 1}` : '連線中…'}</span>
-      </div>
+      {/* Multiplayer presence indicator (village only) */}
+      {!inHome && (
+        <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/80 px-3 py-1.5 text-[0.7rem] font-bold shadow-lg backdrop-blur">
+          <span className={`h-2 w-2 rounded-full ${online.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+          <span className="text-slate-200">{online.connected ? `線上 ${online.count + 1}` : '連線中…'}</span>
+        </div>
+      )}
+
+      {/* Enter / leave personal farm */}
+      <button
+        onClick={handleToggleHome}
+        className="absolute left-1/2 top-12 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-900/70 px-4 py-1.5 text-[0.72rem] font-bold text-emerald-100 shadow-lg backdrop-blur transition hover:bg-emerald-800"
+      >
+        {inHome ? <Trees className="h-4 w-4" /> : <Home className="h-4 w-4" />}
+        {inHome ? '回到村莊' : '進入我的農場'}
+      </button>
+
+      {/* Farm interaction prompt */}
+      {inHome && plotPrompt && (
+        <div className="absolute bottom-44 left-1/2 z-30 -translate-x-1/2 rounded-lg border border-amber-300/50 bg-slate-900/85 px-4 py-2 text-sm font-bold text-amber-200 shadow-xl backdrop-blur">
+          {plotPrompt}
+        </div>
+      )}
+
+      {/* Farm seed hotbar + shop */}
+      {inHome && (
+        <section className="hud-panel pointer-events-auto absolute bottom-4 left-1/2 z-30 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl p-3">
+          <div className="mb-2 flex items-center gap-2 text-[0.7rem] font-bold text-emerald-200">
+            <Sprout className="h-4 w-4" />
+            種子（點選後靠近農地按 <span className="font-mono text-amber-200">E</span> 種植；成熟再按 E 收成）
+          </div>
+          <div className="grid grid-cols-4 gap-2">
+            {CROP_LIST.map((c) => (
+              <div key={c.id} className="flex flex-col gap-1">
+                <button
+                  onClick={() => setSelectedSeed(c.id)}
+                  data-active={selectedSeed === c.id}
+                  className="flex items-center justify-between rounded-lg border border-slate-700/55 bg-slate-950/40 px-2 py-1.5 text-[0.66rem] font-bold text-slate-200 transition hover:bg-slate-800 data-[active=true]:border-emerald-300/70 data-[active=true]:bg-emerald-300/15 data-[active=true]:text-emerald-100"
+                  title={`選擇 ${c.name}`}
+                >
+                  <span className="truncate">{c.name}</span>
+                  <span className="ml-1 shrink-0 font-mono text-amber-200">×{seeds[c.id] ?? 0}</span>
+                </button>
+                <button
+                  onClick={() => buySeed(c.id)}
+                  className="flex items-center justify-center gap-1 rounded-md border border-amber-300/25 bg-amber-300/10 px-1 py-1 text-[0.62rem] font-bold text-amber-200 transition hover:bg-amber-300 hover:text-slate-950"
+                  title={`購買 ${c.seedName}`}
+                >
+                  <ShoppingBasket className="h-3 w-3" /> {c.seedCost}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Always-reachable help button (the settings panel is hidden on small screens) */}
       <button
@@ -954,9 +1130,9 @@ export default function App() {
                   <MapPin className="h-3.5 w-3.5 text-rose-300" />
                   <span className="font-mono text-slate-200">X:{coords.x} Z:{coords.z}</span>
                 </span>
-                <span className="flex items-center gap-1.5">
+                <span className="flex items-center gap-1.5" title="橡實（遊戲貨幣）">
                   <Coins className="h-3.5 w-3.5 text-amber-300" />
-                  <span className="font-mono text-amber-200">{zeny}z</span>
+                  <span className="font-mono text-amber-200">{zeny} 橡實</span>
                 </span>
                 <span className="flex items-center gap-1.5" title="廣場上可拾取的發光收集物件">
                   <Sparkles className="h-3.5 w-3.5 text-cyan-200" />
@@ -1426,13 +1602,11 @@ export default function App() {
             className="w-16 h-16 rounded-full bg-slate-900/60 border-2 border-white/20 active:bg-white/30 backdrop-blur-sm flex items-center justify-center text-white/80 font-bold shadow-lg text-xl"
             onPointerDown={(e) => {
               e.preventDefault();
-              if (gameControllerRef.current) {
-                if (activeNPC) {
-                  gameControllerRef.current.interactWithNPC();
-                } else {
-                  gameControllerRef.current.triggerSwordSwing();
-                }
-              }
+              const gc = gameControllerRef.current;
+              if (!gc) return;
+              if (gc.isHome()) gc.interact();
+              else if (activeNPC) gc.interactWithNPC();
+              else gc.triggerSwordSwing();
             }}
           >
             A

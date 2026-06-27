@@ -1,0 +1,14 @@
+{
+  // Cloudflare Pages config for the `agame` project — binds D1 so the
+  // functions/api/save.ts Function can persist guest saves (env.DB).
+  "name": "agame",
+  "compatibility_date": "2025-06-01",
+  "pages_build_output_dir": "dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agame-saves",
+      "database_id": "307dee30-f87d-482c-9808-5aeb0dedffb3"
+    }
+  ]
+}

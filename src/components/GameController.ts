@@ -5,6 +5,9 @@ import { gameAudio } from '../utils/AudioEngine';
 import { GameNPC, ChatMessage, TimeOfDay, GraphicQuality } from '../types';
 import { NetClient, NetPlayer, NetStateUpdate } from '../net/NetClient';
 import { PetSprite } from './PetSprite';
+import { FarmBuilder, FarmScene } from './FarmBuilder';
+import { FarmSystem, PlotState, PlotView } from '../game/FarmSystem';
+import { CROPS, CropDef } from '../game/crops';
 
 // A networked remote player rendered with the same GameCharacter rig.
 interface RemoteAvatar {
@@ -116,6 +119,21 @@ export class GameController {
 
   // Companion pet (2D billboard sprite that follows the player)
   private pet: PetSprite | null = null;
+
+  // --- Farm / personal home ---
+  private farmBuilder = new FarmBuilder();
+  private farmScene!: FarmScene;
+  private farm!: FarmSystem;
+  private plotMeshes: THREE.Group[] = [];
+  private plotStageCache: number[] = [];
+  private inHome = false;
+  private villageSpawn = new THREE.Vector3(0, 0, 10);
+  private lastPrompt: string | null = null;
+  private stalkMat = new THREE.MeshStandardMaterial({ color: 0x4f9d57, roughness: 1 });
+  private cropFruitMats = new Map<number, THREE.MeshStandardMaterial>();
+  private onPlotInteract: ((index: number, view: PlotView) => void) | null = null;
+  private onPromptChange: ((text: string | null) => void) | null = null;
+  private onSceneChange: ((scene: 'home' | 'village') => void) | null = null;
 
   // --- Multiplayer (presence + chat) ---
   private net: NetClient | null = null;
@@ -273,6 +291,7 @@ export class GameController {
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
+    this.buildFarm();
 
     this.player = new GameCharacter();
     this.player.mesh.position.copy(this.playerPos);
@@ -548,6 +567,181 @@ export class GameController {
     }
   }
 
+  // ==========================================================================
+  // Farm / personal home
+  // ==========================================================================
+  private buildFarm() {
+    this.farmScene = this.farmBuilder.build();
+    this.scene.add(this.farmScene.group);
+    this.farm = new FarmSystem(this.farmScene.plots.length);
+    this.farmScene.plots.forEach((pos) => {
+      const g = new THREE.Group();
+      g.position.set(pos.x, 0, pos.z);
+      this.scene.add(g);
+      this.plotMeshes.push(g);
+      this.plotStageCache.push(-1);
+    });
+  }
+
+  public setFarmCallbacks(cb: {
+    onPlotInteract?: (index: number, view: PlotView) => void;
+    onPromptChange?: (text: string | null) => void;
+    onSceneChange?: (scene: 'home' | 'village') => void;
+  }) {
+    this.onPlotInteract = cb.onPlotInteract ?? null;
+    this.onPromptChange = cb.onPromptChange ?? null;
+    this.onSceneChange = cb.onSceneChange ?? null;
+  }
+
+  public enterHome() {
+    if (this.inHome) return;
+    this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
+    this.inHome = true;
+    this.playerPos.copy(this.farmScene.spawn);
+    this.playerVel.set(0, 0, 0);
+    this.player.mesh.position.copy(this.playerPos);
+    gameAudio.playPortal();
+    this.onSceneChange?.('home');
+  }
+
+  public enterVillage() {
+    if (!this.inHome) return;
+    this.inHome = false;
+    this.playerPos.copy(this.villageSpawn);
+    this.playerVel.set(0, 0, 0);
+    this.player.mesh.position.copy(this.playerPos);
+    gameAudio.playPortal();
+    this.clearPrompt();
+    this.onSceneChange?.('village');
+  }
+
+  public isHome() {
+    return this.inHome;
+  }
+
+  // Unified interact: farm plot when home, otherwise NPC.
+  public interact() {
+    if (this.inHome) {
+      const near = this.nearestPlotIndex();
+      if (near >= 0) {
+        this.onPlotInteract?.(near, this.farm.view(near));
+        return;
+      }
+    }
+    this.interactWithNPC();
+  }
+
+  private nearestPlotIndex(): number {
+    let best = -1;
+    let bestDist = 2.4; // interaction range
+    this.farmScene.plots.forEach((pos, i) => {
+      const d = Math.hypot(this.playerPos.x - pos.x, this.playerPos.z - pos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  public plantPlot(index: number, cropId: string): boolean {
+    const ok = this.farm.plant(index, cropId);
+    if (ok) {
+      gameAudio.playStep();
+      this.refreshPlotVisual(index, true);
+    }
+    return ok;
+  }
+
+  public harvestPlot(index: number): CropDef | null {
+    const def = this.farm.harvest(index);
+    if (def) {
+      gameAudio.playChime();
+      this.refreshPlotVisual(index, true);
+    }
+    return def;
+  }
+
+  public getFarmState(): PlotState[] {
+    return this.farm.serialize();
+  }
+
+  public loadFarmState(plots?: PlotState[]) {
+    this.farm.load(plots);
+    this.plotMeshes.forEach((_, i) => this.refreshPlotVisual(i, true));
+  }
+
+  // Rebuild a plot's crop mesh only when its growth stage changes.
+  private refreshPlotVisual(index: number, force = false) {
+    const view = this.farm.view(index);
+    const stageKey = view.crop ? view.stage + 1 : 0; // 0 = empty
+    if (!force && this.plotStageCache[index] === stageKey) return;
+    this.plotStageCache[index] = stageKey;
+
+    const g = this.plotMeshes[index];
+    while (g.children.length) {
+      const c = g.children.pop()!;
+      (c as THREE.Mesh).geometry?.dispose?.();
+    }
+    if (!view.crop) return;
+    g.add(this.buildCropMesh(CROPS[view.crop], view.stage));
+  }
+
+  private buildCropMesh(def: CropDef, stage: number): THREE.Group {
+    const g = new THREE.Group();
+    if (stage === 0) {
+      const sprout = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.32, 5), this.stalkMat);
+      sprout.position.y = 0.45;
+      sprout.castShadow = true;
+      g.add(sprout);
+      return g;
+    }
+    const h = 0.4 + stage * 0.28;
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, h, 6), this.stalkMat);
+    stalk.position.y = 0.25 + h / 2;
+    stalk.castShadow = true;
+    g.add(stalk);
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18 + stage * 0.04, 8, 6), this.stalkMat);
+    leaf.position.y = 0.3 + h * 0.6;
+    leaf.scale.y = 0.6;
+    g.add(leaf);
+    if (stage >= def.stages - 1) {
+      let mat = this.cropFruitMats.get(def.color);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({ color: def.color, emissive: def.color, emissiveIntensity: 0.28, roughness: 0.5 });
+        this.cropFruitMats.set(def.color, mat);
+      }
+      const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), mat);
+      fruit.position.y = 0.4 + h;
+      fruit.castShadow = true;
+      g.add(fruit);
+    }
+    return g;
+  }
+
+  // Per-frame while home: advance crop visuals + nearest-plot interaction prompt.
+  private updateFarm() {
+    for (let i = 0; i < this.plotMeshes.length; i++) this.refreshPlotVisual(i);
+
+    const near = this.nearestPlotIndex();
+    let prompt: string | null = null;
+    if (near >= 0) {
+      const v = this.farm.view(near);
+      prompt = !v.crop ? '按 E 種植' : v.ready ? '按 E 收成' : '作物成長中…';
+    }
+    if (prompt !== this.lastPrompt) {
+      this.lastPrompt = prompt;
+      this.onPromptChange?.(prompt);
+    }
+  }
+
+  private clearPrompt() {
+    if (this.lastPrompt !== null) {
+      this.lastPrompt = null;
+      this.onPromptChange?.(null);
+    }
+  }
+
   public sendChat(text: string) {
     this.net?.sendChat(text);
   }
@@ -656,6 +850,7 @@ export class GameController {
   // Throttled broadcast of our own position/facing/animation (~10Hz, or on change).
   private sendLocalState(deltaTime: number) {
     if (!this.net) return;
+    if (this.inHome) return; // don't broadcast private-home coordinates to the village
     this.netSendAccum += deltaTime;
     const velLen = Math.hypot(this.playerVel.x, this.playerVel.z);
     const anim = this.isJumping ? 'jump' : velLen > 0.4 ? 'run' : 'idle';
@@ -853,9 +1048,9 @@ export class GameController {
         this.triggerSwordSwing();
       }
 
-      // 'E' key to interact with nearby NPC
+      // 'E' key: interact with a farm plot when home, else a nearby NPC
       if (key === 'e') {
-        this.interactWithNPC();
+        this.interact();
       }
     };
 
@@ -1370,6 +1565,9 @@ export class GameController {
 
     // 2c. Companion pet follows the player
     this.pet?.update(deltaTime, this.playerPos, velLength > 0.4);
+
+    // 2d. Farm crop growth visuals + interaction prompt while home
+    if (this.inHome) this.updateFarm();
 
     // 3. Scenery fountain particles, spinning portals, etc.
     this.plazaBuilder.animateWorld(totalTime, deltaTime);
