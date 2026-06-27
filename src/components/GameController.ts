@@ -4,6 +4,7 @@ import { PlazaBuilder, CollisionObstacle } from './PlazaBuilder';
 import { gameAudio } from '../utils/AudioEngine';
 import { GameNPC, ChatMessage, TimeOfDay, GraphicQuality } from '../types';
 import { NetClient, NetPlayer, NetStateUpdate } from '../net/NetClient';
+import { PetSprite } from './PetSprite';
 
 // A networked remote player rendered with the same GameCharacter rig.
 interface RemoteAvatar {
@@ -112,6 +113,9 @@ export class GameController {
 
   // Floating "talk to me" markers above each NPC
   private npcMarkers: THREE.Sprite[] = [];
+
+  // Companion pet (2D billboard sprite that follows the player)
+  private pet: PetSprite | null = null;
 
   // --- Multiplayer (presence + chat) ---
   private net: NetClient | null = null;
@@ -527,6 +531,21 @@ export class GameController {
       onChat: (c) => this.onRemoteChat?.(c.nickname, c.text, c.id),
       onStatus: (connected) => this.emitPresence(connected),
     });
+  }
+
+  // Toggle the companion pet (2D billboard slime that follows the player).
+  public setPet(enabled: boolean) {
+    if (enabled && !this.pet) {
+      this.pet = PetSprite.slime();
+      this.pet.reset(this.playerPos.x, this.playerPos.z);
+      this.scene.add(this.pet.sprite);
+      this.net?.updateIdentity({ pet: 'slime' });
+    } else if (!enabled && this.pet) {
+      this.scene.remove(this.pet.sprite);
+      this.pet.dispose();
+      this.pet = null;
+      this.net?.updateIdentity({ pet: null });
+    }
   }
 
   public sendChat(text: string) {
@@ -1349,6 +1368,9 @@ export class GameController {
     this.sendLocalState(deltaTime);
     this.updateRemotes(deltaTime);
 
+    // 2c. Companion pet follows the player
+    this.pet?.update(deltaTime, this.playerPos, velLength > 0.4);
+
     // 3. Scenery fountain particles, spinning portals, etc.
     this.plazaBuilder.animateWorld(totalTime, deltaTime);
     this.animateCollectibles(totalTime);
@@ -1515,6 +1537,11 @@ export class GameController {
     // traverse, so their cloned (shared) skinned geometry isn't disposed.
     this.net?.close();
     this.net = null;
+    if (this.pet) {
+      this.scene.remove(this.pet.sprite);
+      this.pet.dispose();
+      this.pet = null;
+    }
     this.remotePlayers.forEach((av) => {
       this.scene.remove(av.char.mesh);
       this.scene.remove(av.nameplate);

@@ -27,7 +27,8 @@ import {
   Flag,
   Undo2,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  PawPrint
 } from 'lucide-react';
 import { CollectibleItem, GameController } from './components/GameController';
 import { CHARACTERS, CharacterKey } from './components/Character';
@@ -324,6 +325,9 @@ export default function App() {
   // Multiplayer presence (other players online + connection status)
   const [online, setOnline] = useState({ count: 0, connected: false });
 
+  // Companion pet
+  const [petOn, setPetOn] = useState(true);
+
   // Initialize Audio Synth volumes on component mount
   useEffect(() => {
     gameAudio.setMusicVolume(musicVolume);
@@ -401,6 +405,9 @@ export default function App() {
       },
       onPresence: (count, connected) => setOnline({ count, connected })
     });
+
+    // Summon the companion pet by default.
+    game.setPet(true);
 
     return () => {
       game.destroy();
@@ -588,6 +595,16 @@ export default function App() {
       const label = time === 'day' ? '白天' : time === 'sunset' ? '黃昏' : '夜晚';
       appendSystemMessage(`時間已切換為：${label}。`);
     }
+  };
+
+  const handlePetToggle = () => {
+    setPetOn((on) => {
+      const next = !on;
+      gameControllerRef.current?.setPet(next);
+      gameAudio.playChime();
+      appendSystemMessage(next ? '寵物已召喚：粉紅史萊姆。' : '已收回寵物。');
+      return next;
+    });
   };
 
   const handleCharacterChange = (key: CharacterKey) => {
@@ -1000,6 +1017,14 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <button
+              onClick={handlePetToggle}
+              data-active={petOn}
+              className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700/55 bg-slate-950/40 px-2 py-1.5 text-[0.66rem] font-bold text-slate-300 transition hover:bg-slate-800 data-[active=true]:border-pink-300/60 data-[active=true]:bg-pink-300/15 data-[active=true]:text-pink-200"
+            >
+              <PawPrint className="h-3.5 w-3.5" />
+              {petOn ? '收回寵物' : '召喚寵物'}
+            </button>
           </div>
         </section>
 
