@@ -98,6 +98,23 @@ const VirtualJoystick = ({ onMove, onEnd }: { onMove: (x: number, y: number) => 
   );
 };
 
+// Multiplayer realtime endpoint (Cloudflare Worker + WorldRoom Durable Object)
+const REALTIME_URL = 'wss://agame-realtime.f1e2n5g.workers.dev/room/prontera';
+
+// Stable anonymous identity for guests, persisted across sessions.
+function getGuestId(): string {
+  try {
+    let id = localStorage.getItem('agame_guest_id');
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem('agame_guest_id', id);
+    }
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
 export default function App() {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -240,6 +257,36 @@ export default function App() {
       rewardZeny: 500
     },
     {
+      id: 'sky_dock',
+      title: '空島航線：雲港啟航',
+      description: '前往東側雲港碼頭，搭乘雲帆船抵達第一座遠端空島。',
+      target: '星風空島碼頭',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 650
+    },
+    {
+      id: 'wind_bridge',
+      title: '空島航線：風橋漫步',
+      description: '穿越空島之間的木橋，確認碎光航道仍然穩定。',
+      target: '風橋中央',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 700
+    },
+    {
+      id: 'sky_secret',
+      title: '空島彩蛋：星鈴高台',
+      description: '抵達高處的星鈴符文，找出藏在空島邊緣的祕密。',
+      target: '星鈴彩蛋',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 900
+    },
+    {
       id: 'wanderer_talk',
       title: '暗處的真相',
       description: '尋找東南角落的神祕流浪者鴉，詢問王室隱瞞的祕密。',
@@ -273,6 +320,9 @@ export default function App() {
 
   // Toast banner alerts
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Multiplayer presence (other players online + connection status)
+  const [online, setOnline] = useState({ count: 0, connected: false });
 
   // Initialize Audio Synth volumes on component mount
   useEffect(() => {
@@ -330,6 +380,27 @@ export default function App() {
 
     // Apply default quality settings
     game.setQuality(graphicQuality);
+
+    // Connect to multiplayer (presence + public chat). Identity = persisted guest id.
+    game.connectMultiplayer({
+      url: REALTIME_URL,
+      id: getGuestId(),
+      nickname: playerName,
+      character,
+      onChat: (nickname, text) => {
+        setChatLog((prev) => [
+          ...prev.slice(-30),
+          {
+            id: Math.random().toString(),
+            sender: nickname,
+            text,
+            type: 'player',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          }
+        ]);
+      },
+      onPresence: (count, connected) => setOnline({ count, connected })
+    });
 
     return () => {
       game.destroy();
@@ -403,6 +474,19 @@ export default function App() {
           // Portal is at (0, 32)
           const dist = Math.sqrt(playerX ** 2 + (playerZ - 32) ** 2);
           if (dist < 3.0) triggered = true;
+        }
+
+        if (q.id === 'sky_dock') {
+          if (playerX > 88 && playerX < 106 && playerZ > -9 && playerZ < 9) triggered = true;
+        }
+
+        if (q.id === 'wind_bridge') {
+          if (playerX > 112 && playerX < 130 && playerZ > 7 && playerZ < 22) triggered = true;
+        }
+
+        if (q.id === 'sky_secret') {
+          const dist = Math.sqrt((playerX - 138) ** 2 + (playerZ - 30) ** 2);
+          if (dist < 3.0 || collection.total >= 11) triggered = true;
         }
 
         if (q.id === 'wanderer_talk' && activeNPC?.id === 'wanderer') {
@@ -553,6 +637,9 @@ export default function App() {
 
     setChatLog((prev) => [...prev, newMsg]);
     setInputChat('');
+
+    // Broadcast to other players (public channel).
+    gameControllerRef.current?.sendChat(inputChat.trim());
 
     // Cute chatbot response or local command echo
     const command = inputChat.toLowerCase();
@@ -727,7 +814,7 @@ export default function App() {
   const spPercent = Math.max(0, Math.min(100, (sp / maxSp) * 100));
   const activeNpcProfile = activeNPC && isNpcId(activeNPC.id) ? npcDialogueProfiles[activeNPC.id] : null;
   const activeNpcMessages = activeNpcProfile ? npcChats[activeNpcProfile.id] : [];
-  const collectibleTotal = 8;
+  const collectibleTotal = 11;
 
   const statDescriptions: Record<string, string> = {
     STR: '攻擊',
@@ -750,6 +837,12 @@ export default function App() {
           <span className="text-sm font-bold">{toastMessage}</span>
         </div>
       )}
+
+      {/* Multiplayer presence indicator */}
+      <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/80 px-3 py-1.5 text-[0.7rem] font-bold shadow-lg backdrop-blur">
+        <span className={`h-2 w-2 rounded-full ${online.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+        <span className="text-slate-200">{online.connected ? `線上 ${online.count + 1}` : '連線中…'}</span>
+      </div>
 
       {/* Always-reachable help button (the settings panel is hidden on small screens) */}
       <button
@@ -820,8 +913,8 @@ export default function App() {
                     type="text"
                     value={playerName}
                     onChange={(e) => setPlayerName(e.target.value)}
-                    onBlur={() => setIsEditingName(false)}
-                    onKeyDown={(e) => e.key === 'Enter' && setIsEditingName(false)}
+                    onBlur={() => { setIsEditingName(false); gameControllerRef.current?.setNickname(playerName); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { setIsEditingName(false); gameControllerRef.current?.setNickname(playerName); } }}
                     className="input-field max-w-[11rem] rounded-md px-2 py-1 text-sm font-bold"
                     autoFocus
                   />

@@ -350,6 +350,215 @@ export class PlazaBuilder {
     this.createNpcFigure(scene, offsetX + 5, offsetZ + 5, -Math.PI/4, { body: 0x000000, trim: 0x333333, accent: 0x111111, hair: 0xaaaaaa });
   }
 
+  private createFloatingIsland(
+    scene: THREE.Scene,
+    x: number,
+    z: number,
+    radius: number,
+    grassColor: number,
+    rockColor: number
+  ) {
+    const island = new THREE.Group();
+    island.position.set(x, 0, z);
+
+    const grassMat = new THREE.MeshToonMaterial({ color: grassColor });
+    const rockMat = new THREE.MeshToonMaterial({ color: rockColor });
+
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.92, 0.5, 24), grassMat);
+    top.position.y = 0.03;
+    top.receiveShadow = true;
+    top.castShadow = true;
+    island.add(top);
+
+    const underside = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.9, 3.8, 20), rockMat);
+    underside.position.y = -2.1;
+    underside.rotation.y = Math.PI / 20;
+    underside.castShadow = true;
+    island.add(underside);
+
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 + (i % 3) * 0.12, 0), rockMat);
+      chunk.position.set(Math.cos(angle) * radius * 0.75, -1.0 - (i % 2) * 0.55, Math.sin(angle) * radius * 0.75);
+      chunk.scale.y = 1.2 + (i % 4) * 0.18;
+      chunk.castShadow = true;
+      island.add(chunk);
+    }
+
+    const rimMat = new THREE.MeshToonMaterial({ color: 0xd6b15d });
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.96, 0.08, 8, 48), rimMat);
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.y = 0.34;
+    rim.castShadow = true;
+    island.add(rim);
+
+    scene.add(island);
+  }
+
+  private createSkyDock(scene: THREE.Scene, x: number, z: number, rotationY: number) {
+    const dock = new THREE.Group();
+    dock.position.set(x, 0.3, z);
+    dock.rotation.y = rotationY;
+
+    const woodMat = new THREE.MeshToonMaterial({ color: 0x9a6a36 });
+    const ropeMat = new THREE.MeshToonMaterial({ color: 0xd6b15d });
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.22, 2.2), woodMat);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    dock.add(deck);
+
+    for (let i = -2; i <= 2; i++) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 2.35), woodMat);
+      plank.position.x = i * 0.95;
+      plank.position.y = 0.16;
+      plank.castShadow = true;
+      dock.add(plank);
+    }
+
+    [-2.4, 2.4].forEach((px) => {
+      [-0.85, 0.85].forEach((pz) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.2, 8), ropeMat);
+        post.position.set(px, 0.55, pz);
+        post.castShadow = true;
+        dock.add(post);
+      });
+    });
+
+    scene.add(dock);
+  }
+
+  private createAirship(scene: THREE.Scene, x: number, z: number, rotationY: number) {
+    const ship = new THREE.Group();
+    ship.position.set(x, 1.15, z);
+    ship.rotation.y = rotationY;
+
+    const hullMat = new THREE.MeshToonMaterial({ color: 0x7b4a28 });
+    const trimMat = new THREE.MeshToonMaterial({ color: 0xf2c75c });
+    const sailMat = new THREE.MeshToonMaterial({ color: 0xe7f5ff, transparent: true, opacity: 0.92 });
+    const balloonMat = new THREE.MeshToonMaterial({ color: 0xf8d982, emissive: 0x6d4c00, emissiveIntensity: 0.15 });
+
+    const hull = new THREE.Mesh(new THREE.CapsuleGeometry(0.65, 3.1, 6, 14), hullMat);
+    hull.rotation.z = Math.PI / 2;
+    hull.scale.y = 0.65;
+    hull.castShadow = true;
+    ship.add(hull);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 0.9), trimMat);
+    cabin.position.y = 0.45;
+    cabin.castShadow = true;
+    ship.add(cabin);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.2, 8), trimMat);
+    mast.position.y = 1.25;
+    mast.castShadow = true;
+    ship.add(mast);
+
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.2), sailMat);
+    sail.position.set(0.0, 1.35, 0.08);
+    sail.rotation.y = Math.PI / 2;
+    sail.castShadow = true;
+    ship.add(sail);
+
+    const balloon = new THREE.Mesh(new THREE.SphereGeometry(1.25, 18, 10), balloonMat);
+    balloon.position.y = 2.75;
+    balloon.scale.set(1.55, 0.78, 0.9);
+    balloon.castShadow = true;
+    ship.add(balloon);
+
+    scene.add(ship);
+    this.animatedMeshes.push({ mesh: ship as unknown as THREE.Mesh, type: 'airship_idle', param: Math.random() * Math.PI * 2 });
+  }
+
+  private createSkyBridge(scene: THREE.Scene, start: THREE.Vector3, end: THREE.Vector3) {
+    const bridge = new THREE.Group();
+    const woodMat = new THREE.MeshToonMaterial({ color: 0x8b5a2b });
+    const ropeMat = new THREE.MeshToonMaterial({ color: 0xd7b46a });
+    const dx = end.x - start.x;
+    const dz = end.z - start.z;
+    const length = Math.sqrt(dx * dx + dz * dz);
+    const angle = Math.atan2(dx, dz);
+    const midX = (start.x + end.x) / 2;
+    const midZ = (start.z + end.z) / 2;
+
+    bridge.position.set(midX, 0.32, midZ);
+    bridge.rotation.y = angle;
+
+    const plankCount = Math.max(8, Math.floor(length / 1.25));
+    for (let i = 0; i < plankCount; i++) {
+      const zOff = -length / 2 + (i + 0.5) * (length / plankCount);
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 0.72), woodMat);
+      plank.position.set(0, Math.sin(i * 0.7) * 0.035, zOff);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+      bridge.add(plank);
+    }
+
+    [-1.12, 1.12].forEach((xOff) => {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, length, 8), ropeMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(xOff, 0.55, 0);
+      rail.castShadow = true;
+      bridge.add(rail);
+    });
+
+    scene.add(bridge);
+  }
+
+  private createWindRune(scene: THREE.Scene, x: number, z: number, color: number) {
+    const runeMat = new THREE.MeshToonMaterial({ color, emissive: color, emissiveIntensity: 0.65 });
+    const rune = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), runeMat);
+    rune.position.set(x, 0.82, z);
+    rune.castShadow = true;
+    scene.add(rune);
+    this.animatedMeshes.push({ mesh: rune, type: 'wind_rune', param: Math.random() * Math.PI * 2 });
+  }
+
+  public buildSkyArchipelago(scene: THREE.Scene) {
+    this.createFloatingIsland(scene, 96, 0, 8.8, 0x5aa35f, 0x5f6f7a);
+    this.createFloatingIsland(scene, 124, 14, 5.9, 0x75a857, 0x6a5f7c);
+    this.createFloatingIsland(scene, 138, 30, 6.7, 0x7ca96b, 0x5d7086);
+    this.createFloatingIsland(scene, 100, -44, 6.4, 0x4f9f8c, 0x556c76);
+
+    this.createSkyDock(scene, 35, 12, Math.PI / 2);
+    this.createSkyDock(scene, 96, 0, -Math.PI / 2);
+    this.createSkyDock(scene, 99, -6, Math.PI);
+    this.createSkyDock(scene, 100, -44, Math.PI * 0.12);
+    this.createSkyDock(scene, 132.5, 27.5, Math.PI * 0.75);
+
+    this.createAirship(scene, 36.5, 15.2, Math.PI / 2);
+    this.createAirship(scene, 92.5, -3.2, -Math.PI / 2);
+    this.createAirship(scene, 101.6, -7.8, Math.PI);
+    this.createAirship(scene, 101.8, -47.2, Math.PI * 0.12);
+    this.createAirship(scene, 130.2, 30.2, Math.PI * 0.75);
+
+    this.createSkyBridge(scene, new THREE.Vector3(103, 0, 3), new THREE.Vector3(119, 0, 12));
+    this.createSkyBridge(scene, new THREE.Vector3(128, 0, 18), new THREE.Vector3(136, 0, 26));
+
+    const cloudMat = new THREE.MeshToonMaterial({ color: 0xf7fbff, transparent: true, opacity: 0.72 });
+    [
+      { x: 88, z: 9, s: 1.2 }, { x: 116, z: -5, s: 0.95 }, { x: 145, z: 20, s: 1.05 }, { x: 92, z: -52, s: 1.1 },
+    ].forEach((c, i) => {
+      const cloud = new THREE.Group();
+      cloud.position.set(c.x, 1.4 + i * 0.08, c.z);
+      for (let p = 0; p < 4; p++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.7 + p * 0.08, 12, 8), cloudMat);
+        puff.position.set((p - 1.5) * 0.65 * c.s, Math.sin(p) * 0.12, (p % 2) * 0.35);
+        puff.scale.set(c.s, 0.46 * c.s, 0.72 * c.s);
+        cloud.add(puff);
+      }
+      scene.add(cloud);
+      this.animatedMeshes.push({ mesh: cloud as unknown as THREE.Mesh, type: 'cloud_drift', param: Math.random() * Math.PI * 2 });
+    });
+
+    this.createWindRune(scene, 138, 30, 0xffe082);
+    this.createWindRune(scene, 100, -44, 0x80cbc4);
+    this.createWindRune(scene, 124, 14, 0xb39ddb);
+
+    this.obstacles.push({ type: 'cylinder', x: 96, z: 0, radius: 1.1 });
+    this.obstacles.push({ type: 'cylinder', x: 100, z: -44, radius: 1.0 });
+  }
+
   public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {
     this.obstacles = [];
     this.lights = [];
@@ -1002,6 +1211,15 @@ export class PlazaBuilder {
       } else if (item.type === 'crystal_cluster') {
         item.mesh.rotation.y += deltaTime * 0.18;
         item.mesh.position.y = Math.sin(time * 1.4 + item.param) * 0.04;
+      } else if (item.type === 'airship_idle') {
+        item.mesh.position.y = 1.15 + Math.sin(time * 1.2 + item.param) * 0.16;
+        item.mesh.rotation.z = Math.sin(time * 0.9 + item.param) * 0.025;
+      } else if (item.type === 'wind_rune') {
+        item.mesh.rotation.y += deltaTime * 1.4;
+        item.mesh.position.y = 0.82 + Math.sin(time * 2.1 + item.param) * 0.12;
+      } else if (item.type === 'cloud_drift') {
+        item.mesh.position.x += Math.sin(time * 0.35 + item.param) * deltaTime * 0.08;
+        item.mesh.position.z += Math.cos(time * 0.25 + item.param) * deltaTime * 0.04;
       }
     });
   }

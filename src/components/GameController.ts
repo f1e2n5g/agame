@@ -3,6 +3,16 @@ import { GameCharacter, CharacterKey } from './Character';
 import { PlazaBuilder, CollisionObstacle } from './PlazaBuilder';
 import { gameAudio } from '../utils/AudioEngine';
 import { GameNPC, ChatMessage, TimeOfDay, GraphicQuality } from '../types';
+import { NetClient, NetPlayer, NetStateUpdate } from '../net/NetClient';
+
+// A networked remote player rendered with the same GameCharacter rig.
+interface RemoteAvatar {
+  char: GameCharacter;
+  nameplate: THREE.Sprite;
+  cur: { x: number; z: number; facing: number };
+  target: { x: number; z: number; facing: number };
+  loco: string; // idle | run | jump (attack is one-shot, handled separately)
+}
 
 export interface CollectibleItem {
   id: string;
@@ -91,7 +101,9 @@ export class GameController {
   private envTo: EnvState | null = null;
   private envBlend = 1;
   private teleportCooldown = 0;
+  private skyShipCooldown = 0;
   private collectibles: (CollectibleItem & { mesh: THREE.Group; collected: boolean })[] = [];
+  private discoveredEasterEggs = new Set<string>();
 
   // Quest guidance: a glowing beacon + minimap marker pointing at the current objective
   private activeQuestId: string | null = null;
@@ -100,6 +112,15 @@ export class GameController {
 
   // Floating "talk to me" markers above each NPC
   private npcMarkers: THREE.Sprite[] = [];
+
+  // --- Multiplayer (presence + chat) ---
+  private net: NetClient | null = null;
+  private localId: string | null = null;
+  private remotePlayers = new Map<string, RemoteAvatar>();
+  private netSendAccum = 0; // throttle local-state broadcasts
+  private lastSentAnim = '';
+  private onRemoteChat: ((nickname: string, text: string, id: string) => void) | null = null;
+  private onPresenceChange: ((count: number, connected: boolean) => void) | null = null;
 
   // NPCs database matching 3D market stalls
   public npcs: GameNPC[] = [
@@ -244,6 +265,7 @@ export class GameController {
     this.plazaBuilder = new PlazaBuilder();
     this.plazaBuilder.buildWorld(this.scene, true);
     if (this.plazaBuilder.buildForestWorld) this.plazaBuilder.buildForestWorld(this.scene, 0, -500);
+    this.plazaBuilder.buildSkyArchipelago(this.scene);
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
@@ -400,6 +422,12 @@ export class GameController {
       target = { x: 0, z: 0 };
     } else if (id === 'portal') {
       target = { x: 0, z: 32 };
+    } else if (id === 'sky_dock') {
+      target = { x: 35, z: 12 };
+    } else if (id === 'wind_bridge') {
+      target = { x: 121, z: 14 };
+    } else if (id === 'sky_secret') {
+      target = { x: 138, z: 30 };
     } else if (id === 'kafra_talk') {
       target = this.npcCoord('kafra');
     } else if (id === 'commander_talk') {
@@ -459,6 +487,164 @@ export class GameController {
   // Swap the player's visible character model (knight/mage/rogue/barbarian)
   public setCharacter(key: CharacterKey) {
     this.player.setCharacter(key);
+    this.net?.updateIdentity({ character: key });
+  }
+
+  // ==========================================================================
+  // Multiplayer: presence (other players' avatars) + chat
+  // ==========================================================================
+  public connectMultiplayer(opts: {
+    url: string;
+    id: string;
+    nickname: string;
+    character: CharacterKey;
+    pet?: string | null;
+    onChat?: (nickname: string, text: string, id: string) => void;
+    onPresence?: (count: number, connected: boolean) => void;
+  }) {
+    this.localId = opts.id;
+    this.onRemoteChat = opts.onChat ?? null;
+    this.onPresenceChange = opts.onPresence ?? null;
+
+    this.net = new NetClient({
+      url: opts.url,
+      identity: {
+        id: opts.id,
+        nickname: opts.nickname,
+        character: opts.character,
+        pet: opts.pet ?? null,
+        x: this.playerPos.x,
+        z: this.playerPos.z,
+        facing: this.player.mesh.rotation.y,
+      },
+      onWelcome: (players) => {
+        players.forEach((p) => this.addRemote(p));
+        this.emitPresence(true);
+      },
+      onJoin: (p) => this.addRemote(p),
+      onState: (s) => this.applyRemoteState(s),
+      onLeave: (id) => this.removeRemote(id),
+      onChat: (c) => this.onRemoteChat?.(c.nickname, c.text, c.id),
+      onStatus: (connected) => this.emitPresence(connected),
+    });
+  }
+
+  public sendChat(text: string) {
+    this.net?.sendChat(text);
+  }
+
+  public setNickname(name: string) {
+    this.net?.updateIdentity({ nickname: name });
+  }
+
+  private emitPresence(connected: boolean) {
+    this.onPresenceChange?.(this.remotePlayers.size, connected);
+  }
+
+  private addRemote(p: NetPlayer) {
+    if (p.id === this.localId) return;
+
+    const existing = this.remotePlayers.get(p.id);
+    if (existing) {
+      existing.char.setCharacter((p.character as CharacterKey) || 'knight');
+      this.setNameplateText(existing, p.nickname);
+      return;
+    }
+
+    const char = new GameCharacter();
+    char.setCharacter((p.character as CharacterKey) || 'knight');
+    char.mesh.position.set(p.x, 0, p.z);
+    char.mesh.rotation.y = p.facing;
+    this.scene.add(char.mesh);
+
+    const nameplate = this.makeTextSprite(p.nickname || '冒險者', 'rgba(15,23,42,0.72)');
+    nameplate.scale.set(1.9, 0.95, 1);
+    nameplate.position.set(p.x, 2.5, p.z);
+    nameplate.userData.nick = p.nickname;
+    this.scene.add(nameplate);
+
+    this.remotePlayers.set(p.id, {
+      char,
+      nameplate,
+      cur: { x: p.x, z: p.z, facing: p.facing },
+      target: { x: p.x, z: p.z, facing: p.facing },
+      loco: 'idle',
+    });
+    this.emitPresence(this.net?.isConnected() ?? false);
+  }
+
+  private setNameplateText(av: RemoteAvatar, nick: string) {
+    if (av.nameplate.userData.nick === nick) return;
+    const old = av.nameplate;
+    this.scene.remove(old);
+    const oldMat = old.material as THREE.SpriteMaterial;
+    oldMat.map?.dispose();
+    oldMat.dispose();
+
+    const np = this.makeTextSprite(nick || '冒險者', 'rgba(15,23,42,0.72)');
+    np.scale.set(1.9, 0.95, 1);
+    np.position.copy(old.position);
+    np.userData.nick = nick;
+    av.nameplate = np;
+    this.scene.add(np);
+  }
+
+  private applyRemoteState(s: NetStateUpdate) {
+    const av = this.remotePlayers.get(s.id);
+    if (!av) return;
+    av.target.x = s.x;
+    av.target.z = s.z;
+    av.target.facing = s.facing;
+    if (s.anim === 'attack') av.char.triggerAttack();
+    else av.loco = s.anim || 'idle';
+  }
+
+  private removeRemote(id: string) {
+    const av = this.remotePlayers.get(id);
+    if (!av) return;
+    this.scene.remove(av.char.mesh);
+    this.scene.remove(av.nameplate);
+    const mat = av.nameplate.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+    this.remotePlayers.delete(id);
+    this.emitPresence(this.net?.isConnected() ?? false);
+  }
+
+  // Smoothly interpolate remote avatars toward their last-known network state.
+  private updateRemotes(deltaTime: number) {
+    if (this.remotePlayers.size === 0) return;
+    const k = Math.min(1, deltaTime * 10);
+    this.remotePlayers.forEach((av) => {
+      av.cur.x += (av.target.x - av.cur.x) * k;
+      av.cur.z += (av.target.z - av.cur.z) * k;
+      let df = av.target.facing - av.cur.facing;
+      while (df > Math.PI) df -= Math.PI * 2;
+      while (df < -Math.PI) df += Math.PI * 2;
+      av.cur.facing += df * k;
+
+      av.char.mesh.position.set(av.cur.x, 0, av.cur.z);
+      av.char.mesh.rotation.y = av.cur.facing;
+
+      // Drive the shared animation state machine from the networked locomotion.
+      const synthVel = av.loco === 'run' ? 6 : 0;
+      av.char.update(deltaTime, synthVel, av.loco === 'jump');
+
+      av.nameplate.position.set(av.cur.x, 2.5, av.cur.z);
+    });
+  }
+
+  // Throttled broadcast of our own position/facing/animation (~10Hz, or on change).
+  private sendLocalState(deltaTime: number) {
+    if (!this.net) return;
+    this.netSendAccum += deltaTime;
+    const velLen = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const anim = this.isJumping ? 'jump' : velLen > 0.4 ? 'run' : 'idle';
+    if (this.netSendAccum >= 0.1 || anim !== this.lastSentAnim) {
+      this.netSendAccum = 0;
+      this.lastSentAnim = anim;
+      this.net.sendState(this.playerPos.x, this.playerPos.z, this.player.mesh.rotation.y, anim);
+    }
   }
 
   // Handle Graphic Quality and Shadows
@@ -722,6 +908,9 @@ export class GameController {
       this.player.triggerAttack();
       gameAudio.playSlash();
 
+      // Broadcast the swing so other players see our attack animation.
+      this.net?.sendState(this.playerPos.x, this.playerPos.z, this.player.mesh.rotation.y, 'attack');
+
       // Log battle swing
       this.onChatMessage({
         id: Math.random().toString(),
@@ -873,6 +1062,8 @@ export class GameController {
 
     // Check Portal collision for teleport action!
     this.checkPortalCollision(deltaTime);
+    this.checkSkyDocks(deltaTime);
+    this.checkSkyEasterEggs();
 
     // Alert React UI on coordinate updates
     this.onPositionUpdate({ x: this.playerPos.x, z: this.playerPos.z });
@@ -1036,6 +1227,7 @@ export class GameController {
         Math.sin(angle) * radius
       );
       this.playerVel.set(0, 0, 0);
+      this.player.mesh.position.copy(this.playerPos);
 
       gameAudio.playPortal();
 
@@ -1046,6 +1238,75 @@ export class GameController {
         type: 'ambient',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       });
+    }
+  }
+
+  private checkSkyDocks(deltaTime: number) {
+    if (this.skyShipCooldown > 0) {
+      this.skyShipCooldown -= deltaTime;
+      return;
+    }
+
+    const routes = [
+      { x: 35, z: 12, target: { x: 92.8, z: 0.2 }, name: '雲港碼頭', destination: '星風空島' },
+      { x: 92.8, z: 0.2, target: { x: 32.5, z: 12 }, name: '星風空島碼頭', destination: '普隆德拉主島' },
+      { x: 99, z: -6, target: { x: 99.5, z: -41.2 }, name: '星風南碼頭', destination: '月影空島' },
+      { x: 99.5, z: -41.2, target: { x: 99, z: -6 }, name: '月影北碼頭', destination: '星風空島' },
+      { x: 100, z: -44, target: { x: 132.5, z: 27.5 }, name: '月影碼頭', destination: '星鈴高台' },
+      { x: 132.5, z: 27.5, target: { x: 99.5, z: -41.2 }, name: '星鈴高台碼頭', destination: '月影空島' },
+    ];
+
+    for (const route of routes) {
+      const dx = this.playerPos.x - route.x;
+      const dz = this.playerPos.z - route.z;
+      if (Math.sqrt(dx * dx + dz * dz) < 2.25) {
+        this.skyShipCooldown = 2.2;
+        this.playerPos.set(route.target.x, 0, route.target.z);
+        this.playerVel.set(0, 0, 0);
+        this.player.mesh.position.copy(this.playerPos);
+        gameAudio.playPortal();
+        this.onChatMessage({
+          id: Math.random().toString(),
+          sender: route.name,
+          text: `雲帆船啟航，穿過碎光航道抵達${route.destination}。`,
+          type: 'ambient',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+        break;
+      }
+    }
+  }
+
+  private checkSkyEasterEggs() {
+    const eggs = [
+      { id: 'sky-bell', name: '星鈴彩蛋', x: 138, z: 30, rewardZeny: 360, text: '你敲響了星鈴，遠方空島短暫浮現出古老航線的光痕。' },
+      { id: 'moon-rune', name: '月影符文彩蛋', x: 100, z: -44, rewardZeny: 280, text: '月影符文回應了你，空氣中出現一行幾乎看不見的坐標詩。' },
+      { id: 'wind-tablet', name: '風橋石板彩蛋', x: 124, z: 14, rewardZeny: 220, text: '風橋石板被喚醒，木橋下方亮起一圈隱藏的防墜結界。' },
+    ];
+
+    for (const egg of eggs) {
+      if (this.discoveredEasterEggs.has(egg.id)) continue;
+      const dx = this.playerPos.x - egg.x;
+      const dz = this.playerPos.z - egg.z;
+      if (Math.sqrt(dx * dx + dz * dz) < 1.75) {
+        this.discoveredEasterEggs.add(egg.id);
+        gameAudio.playChime();
+        this.onCollectible({
+          id: egg.id,
+          name: egg.name,
+          type: 'voucher',
+          x: egg.x,
+          z: egg.z,
+          rewardZeny: egg.rewardZeny
+        });
+        this.onChatMessage({
+          id: Math.random().toString(),
+          sender: '空島彩蛋',
+          text: egg.text,
+          type: 'ambient',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+      }
     }
   }
 
@@ -1084,6 +1345,10 @@ export class GameController {
     const velLength = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z).length();
     this.player.update(deltaTime, velLength, this.isJumping);
 
+    // 2b. Multiplayer: broadcast our state + interpolate other players
+    this.sendLocalState(deltaTime);
+    this.updateRemotes(deltaTime);
+
     // 3. Scenery fountain particles, spinning portals, etc.
     this.plazaBuilder.animateWorld(totalTime, deltaTime);
     this.animateCollectibles(totalTime);
@@ -1103,6 +1368,7 @@ export class GameController {
 
     const mapScale = size / 80; // 80 units map width/height
     const center = size / 2;
+    const clampToMap = (value: number) => Math.max(8, Math.min(size - 8, value));
 
     // A. Draw green lawn ground
     ctx.fillStyle = '#1b5e20';
@@ -1193,8 +1459,8 @@ export class GameController {
 
     // G2. Draw active quest objective marker (pulsing golden ring + arrow from player)
     if (this.questTarget) {
-      const qx = center + this.questTarget.x * mapScale;
-      const qz = center + this.questTarget.z * mapScale;
+      const qx = clampToMap(center + this.questTarget.x * mapScale);
+      const qz = clampToMap(center + this.questTarget.z * mapScale);
       const pulse = 0.5 + (Math.sin(Date.now() / 220) * 0.5 + 0.5) * 0.5;
 
       ctx.save();
@@ -1211,8 +1477,8 @@ export class GameController {
     }
 
     // G. Draw Player indicator (Golden arrow pointing to face angle)
-    const playerX = center + this.playerPos.x * mapScale;
-    const playerZ = center + this.playerPos.z * mapScale;
+    const playerX = clampToMap(center + this.playerPos.x * mapScale);
+    const playerZ = clampToMap(center + this.playerPos.z * mapScale);
 
     ctx.save();
     ctx.translate(playerX, playerZ);
@@ -1244,6 +1510,19 @@ export class GameController {
     // Call cleanup of event listeners
     if ((this as any)._destroyInputs) (this as any)._destroyInputs();
     if ((this as any)._destroyResize) (this as any)._destroyResize();
+
+    // Close the multiplayer socket and detach remote avatars BEFORE the dispose
+    // traverse, so their cloned (shared) skinned geometry isn't disposed.
+    this.net?.close();
+    this.net = null;
+    this.remotePlayers.forEach((av) => {
+      this.scene.remove(av.char.mesh);
+      this.scene.remove(av.nameplate);
+      const mat = av.nameplate.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    });
+    this.remotePlayers.clear();
 
     // Sprites aren't THREE.Mesh, so dispose their materials/textures explicitly
     this.npcMarkers.forEach((sprite) => {

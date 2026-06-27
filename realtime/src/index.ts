@@ -127,8 +127,9 @@ export class WorldRoom extends DurableObject<Env> {
     if (!att) return;
     const text = clampStr(msg.text, 200).trim();
     if (!text) return;
-    // Broadcast to everyone (including sender) so all clients render identically.
-    this.broadcastAll({ type: 'chat', id: att.id, nickname: att.nickname, text, ts: Date.now() });
+    // Broadcast to OTHERS only — the sender already renders its own message
+    // locally (no round-trip latency, and it works even while reconnecting).
+    this.broadcast(ws, { type: 'chat', id: att.id, nickname: att.nickname, text, ts: Date.now() });
   }
 
   private onLeave(ws: WebSocket) {
@@ -150,17 +151,6 @@ export class WorldRoom extends DurableObject<Env> {
     const data = JSON.stringify(obj);
     for (const peer of this.ctx.getWebSockets()) {
       if (peer === except) continue;
-      try {
-        peer.send(data);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  private broadcastAll(obj: unknown) {
-    const data = JSON.stringify(obj);
-    for (const peer of this.ctx.getWebSockets()) {
       try {
         peer.send(data);
       } catch {
