@@ -351,6 +351,7 @@ export default function App() {
 
   // --- Farm / Mossburrow ---
   const [inHome, setInHome] = useState(false);
+  const [zone, setZone] = useState<'village' | 'home' | 'forest'>('village');
   const [plotPrompt, setPlotPrompt] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<Record<string, number>>({ turnip: 3, carrot: 2 });
   const [produce, setProduce] = useState<Record<string, number>>({});
@@ -457,7 +458,7 @@ export default function App() {
     game.setFarmCallbacks({
       onPlotInteract: (i, v) => plotInteractRef.current(i, v),
       onPromptChange: (t) => setPlotPrompt(t),
-      onSceneChange: (s) => setInHome(s === 'home'),
+      onSceneChange: (s) => { setZone(s); setInHome(s === 'home'); },
     });
 
     // Load persisted profile (D1 via /api/save, localStorage fallback).
@@ -703,12 +704,12 @@ export default function App() {
     }
   };
 
-  // ---- Farm: enter/leave personal home ----
+  // ---- Zone toggle: from the village go to your farm; from anywhere else go back. ----
   const handleToggleHome = () => {
     const gc = gameControllerRef.current;
     if (!gc) return;
-    if (gc.isHome()) gc.enterVillage();
-    else gc.enterHome();
+    if (zone === 'village') gc.enterHome();
+    else gc.enterVillage();
   };
 
   // ---- Farm: plant / harvest on a plot ----
@@ -1033,7 +1034,7 @@ export default function App() {
       )}
 
       {/* Multiplayer presence indicator (village only) */}
-      {!inHome && (
+      {zone === 'village' && (
         <div className="absolute left-1/2 top-4 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/80 px-3 py-1.5 text-[0.7rem] font-bold shadow-lg backdrop-blur">
           <span className={`h-2 w-2 rounded-full ${online.connected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
           <span className="text-slate-200">{online.connected ? `線上 ${online.count + 1}` : '連線中…'}</span>
@@ -1045,12 +1046,12 @@ export default function App() {
         onClick={handleToggleHome}
         className="absolute left-1/2 top-12 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-900/70 px-4 py-1.5 text-[0.72rem] font-bold text-emerald-100 shadow-lg backdrop-blur transition hover:bg-emerald-800"
       >
-        {inHome ? <Trees className="h-4 w-4" /> : <Home className="h-4 w-4" />}
-        {inHome ? '回到村莊' : '進入我的農場'}
+        {zone === 'village' ? <Home className="h-4 w-4" /> : <Trees className="h-4 w-4" />}
+        {zone === 'village' ? '進入我的農場' : '回到村莊'}
       </button>
 
       {/* Farm interaction prompt */}
-      {inHome && plotPrompt && (
+      {plotPrompt && (
         <div className="absolute bottom-44 left-1/2 z-30 -translate-x-1/2 rounded-lg border border-amber-300/50 bg-slate-900/85 px-4 py-2 text-sm font-bold text-amber-200 shadow-xl backdrop-blur">
           {plotPrompt}
         </div>

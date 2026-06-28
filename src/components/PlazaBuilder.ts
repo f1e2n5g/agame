@@ -718,6 +718,92 @@ export class PlazaBuilder {
       scene.add(lamp);
       this.lights.push(lamp);
     });
+
+    // West-edge signpost -> the monster forest
+    const signWood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.9 });
+    const wpost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), signWood);
+    wpost.position.set(-38, 1, 0);
+    scene.add(wpost);
+    const wboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), signWood);
+    wboard.position.set(-38, 1.95, 0);
+    wboard.rotation.y = -Math.PI / 2;
+    scene.add(wboard);
+  }
+
+  // West "monster forest" zone, built at a far origin so fog separates it from
+  // the village. Trees + a campfire clearing + a signpost back + a hunter NPC.
+  public buildForest(scene: THREE.Scene, ox: number, oz: number, shadowsEnabled: boolean) {
+    const grass = new THREE.MeshStandardMaterial({ color: 0x4f7a3a, roughness: 1 });
+    const grassDark = new THREE.MeshStandardMaterial({ color: 0x3c6230, roughness: 1 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5e4029, roughness: 1 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x356b3a, roughness: 1 });
+    const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x2c5530, roughness: 1 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.9 });
+    const stone = new THREE.MeshStandardMaterial({ color: 0x6b7178, roughness: 1 });
+
+    // Ground
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(42, 56), grass);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(ox, 0, oz);
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const clearing = new THREE.Mesh(new THREE.CircleGeometry(10, 40), grassDark);
+    clearing.rotation.x = -Math.PI / 2;
+    clearing.position.set(ox, 0.01, oz);
+    scene.add(clearing);
+
+    // Campfire in the clearing (warm light)
+    const fireRing = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.15, 6, 16), stone);
+    fireRing.rotation.x = -Math.PI / 2;
+    fireRing.position.set(ox, 0.1, oz);
+    scene.add(fireRing);
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.35, 0.8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xff7a33, emissive: 0xff5a1f, emissiveIntensity: 0.8, roughness: 0.4 })
+    );
+    flame.position.set(ox, 0.5, oz);
+    scene.add(flame);
+    const fireLight = new THREE.PointLight(0xffa64d, 1.4, 16, 1.4);
+    fireLight.position.set(ox, 1.2, oz);
+    scene.add(fireLight);
+    this.lights.push(fireLight);
+
+    // Dense trees ring + scatter
+    const addTree = (x: number, z: number, s: number, dark: boolean) => {
+      const t = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * s, 0.6 * s, 3 * s, 7), trunkMat);
+      trunk.position.y = 1.5 * s;
+      trunk.castShadow = shadowsEnabled;
+      t.add(trunk);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(2 * s, 3.5 * s, 8), dark ? leafMat2 : leafMat);
+      crown.position.y = 4.2 * s;
+      crown.castShadow = shadowsEnabled;
+      t.add(crown);
+      t.position.set(x, 0, z);
+      scene.add(t);
+      this.obstacles.push({ type: 'cylinder', x, z, radius: 0.7 * s });
+    };
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2;
+      const r = 20 + Math.random() * 18;
+      addTree(ox + Math.cos(a) * r, oz + Math.sin(a) * r, 0.8 + Math.random() * 0.6, Math.random() > 0.5);
+    }
+    [[12, 6], [-10, 8], [8, -10], [-12, -6], [14, -3], [-6, 12]].forEach(([tx, tz]) =>
+      addTree(ox + tx, oz + tz, 0.9 + Math.random() * 0.3, Math.random() > 0.5)
+    );
+
+    // Signpost on the east edge -> back to the village
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), wood);
+    post.position.set(ox + 38, 1, oz);
+    post.castShadow = shadowsEnabled;
+    scene.add(post);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(2, 0.8, 0.12), wood);
+    board.position.set(ox + 38, 1.9, oz);
+    board.rotation.y = -Math.PI / 2; // face the camera
+    scene.add(board);
+
+    // Hunter NPC near the entrance
+    this.createNpcFigure(scene, ox + 28, oz + 4, 0, { body: 0x5b7a3a, trim: 0xd7c89a, accent: 0xc0894a, hair: 0x2e2420 });
   }
 
   public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {

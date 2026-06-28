@@ -5,7 +5,11 @@ import { gameAudio } from '../utils/AudioEngine';
 import { GameNPC, ChatMessage, TimeOfDay, GraphicQuality } from '../types';
 import { NetClient, NetPlayer, NetStateUpdate } from '../net/NetClient';
 import { PetSprite } from './PetSprite';
-import { FarmBuilder, FarmScene } from './FarmBuilder';
+import { FarmBuilder, FarmScene, FARM_ORIGIN } from './FarmBuilder';
+
+// The west "monster forest" zone lives far from the village; distance fog hides
+// one zone from another, so travelling between zones is just a teleport.
+const FOREST_ORIGIN = new THREE.Vector3(-400, 0, 0);
 import { FarmSystem, PlotState, PlotView } from '../game/FarmSystem';
 import { CROPS, CropDef } from '../game/crops';
 
@@ -177,11 +181,20 @@ export class GameController {
   private inHome = false;
   private villageSpawn = new THREE.Vector3(0, 0, 10);
   private lastPrompt: string | null = null;
+
+  // --- Multi-zone world (village hub <-> home farm <-> west monster forest) ---
+  private currentZone: 'village' | 'home' | 'forest' = 'village';
+  private forestSpawn = new THREE.Vector3(FOREST_ORIGIN.x + 30, 0, FOREST_ORIGIN.z);
+  // Edge signposts that travel between zones (world-space, range-based).
+  private connections: { x: number; z: number; target: 'village' | 'forest'; label: string }[] = [
+    { x: -38, z: 0, target: 'forest', label: '怪物森林' },
+    { x: FOREST_ORIGIN.x + 38, z: FOREST_ORIGIN.z, target: 'village', label: '暖暖鼴谷' },
+  ];
   private stalkMat = new THREE.MeshStandardMaterial({ color: 0x4f9d57, roughness: 1 });
   private cropFruitMats = new Map<number, THREE.MeshStandardMaterial>();
   private onPlotInteract: ((index: number, view: PlotView) => void) | null = null;
   private onPromptChange: ((text: string | null) => void) | null = null;
-  private onSceneChange: ((scene: 'home' | 'village') => void) | null = null;
+  private onSceneChange: ((scene: 'home' | 'village' | 'forest') => void) | null = null;
 
   // --- Multiplayer (presence + chat) ---
   private net: NetClient | null = null;
@@ -283,6 +296,21 @@ export class GameController {
       color: 'bg-slate-700',
       x: 22,
       z: 22
+    },
+    {
+      id: 'forest_hunter',
+      name: '森林獵人 蘿菈',
+      role: '怪物森林守望者',
+      description: '駐守在西側森林入口，指引新手冒險者打怪。',
+      dialogs: [
+        '歡迎來到怪物森林！這裡的史萊姆雖然軟綿綿，可別小看牠們。',
+        '揮劍靠近一點才打得到，記得邊打邊閃。',
+        '收集到的素材可以拿回村莊換橡實喔。',
+        '累了就回村莊休息，這裡的營火能讓你暖和起來。'
+      ],
+      color: 'bg-green-700',
+      x: FOREST_ORIGIN.x + 28,
+      z: FOREST_ORIGIN.z + 4
     }
   ];
 
@@ -338,6 +366,7 @@ export class GameController {
     // Build World & Player — cozy Mossburrow village (replaces the RO plaza)
     this.plazaBuilder = new PlazaBuilder();
     this.plazaBuilder.buildVillage(this.scene, true);
+    this.plazaBuilder.buildForest(this.scene, FOREST_ORIGIN.x, FOREST_ORIGIN.z, true); // west monster zone
     this.plazaBuilder.buildSkyArchipelago(this.scene); // restored: floating sky islands + docks
     this.createCollectibles();
     this.createNpcMarkers();
@@ -527,8 +556,11 @@ export class GameController {
     ];
 
     defs.forEach((def) => {
+      // Monsters live in the west forest zone, not the cozy village.
+      const wx = FOREST_ORIGIN.x + def.x;
+      const wz = FOREST_ORIGIN.z + def.z;
       const mesh = this.createMonsterModel(def.color, def.accent);
-      mesh.position.set(def.x, 0, def.z);
+      mesh.position.set(wx, 0, wz);
       this.scene.add(mesh);
 
       const { holder, fill } = this.createMonsterHpBar();
@@ -536,7 +568,7 @@ export class GameController {
 
       const nameplate = this.makeTextSprite(`Lv${def.level} ${def.name}`, 'rgba(88,28,135,0.78)');
       nameplate.scale.set(2.1, 0.74, 1);
-      nameplate.position.set(def.x, 2.25, def.z);
+      nameplate.position.set(wx, 2.25, wz);
       this.scene.add(nameplate);
 
       this.monsters.push({
@@ -549,7 +581,7 @@ export class GameController {
         zeny: def.zeny,
         lootKey: def.lootKey,
         lootName: def.lootName,
-        spawn: new THREE.Vector3(def.x, 0, def.z),
+        spawn: new THREE.Vector3(wx, 0, wz),
         mesh,
         hpFill: fill,
         nameplate,
@@ -786,43 +818,67 @@ export class GameController {
   public setFarmCallbacks(cb: {
     onPlotInteract?: (index: number, view: PlotView) => void;
     onPromptChange?: (text: string | null) => void;
-    onSceneChange?: (scene: 'home' | 'village') => void;
+    onSceneChange?: (scene: 'home' | 'village' | 'forest') => void;
   }) {
     this.onPlotInteract = cb.onPlotInteract ?? null;
     this.onPromptChange = cb.onPromptChange ?? null;
     this.onSceneChange = cb.onSceneChange ?? null;
   }
 
-  public enterHome() {
-    if (this.inHome) return;
-    this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
-    this.inHome = true;
+  // Travel between zones (village hub / home farm / west forest). Each zone is
+  // built at a far origin, so this is just a teleport to the zone's spawn.
+  public travelTo(zone: 'village' | 'home' | 'forest') {
+    if (zone === this.currentZone) return;
+    if (this.currentZone === 'village') {
+      this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
+    }
+    this.currentZone = zone;
+    this.inHome = zone === 'home';
     this.clearMoveTarget();
-    this.playerPos.copy(this.farmScene.spawn);
-    this.playerVel.set(0, 0, 0);
-    this.player.mesh.position.copy(this.playerPos);
-    gameAudio.playPortal();
-    this.onSceneChange?.('home');
-  }
-
-  public enterVillage() {
-    if (!this.inHome) return;
-    this.inHome = false;
-    this.clearMoveTarget();
-    this.playerPos.copy(this.villageSpawn);
-    this.playerVel.set(0, 0, 0);
-    this.player.mesh.position.copy(this.playerPos);
-    gameAudio.playPortal();
     this.clearPrompt();
-    this.onSceneChange?.('village');
+
+    const spawn = zone === 'home' ? this.farmScene.spawn : zone === 'forest' ? this.forestSpawn : this.villageSpawn;
+    this.playerPos.copy(spawn);
+    this.playerVel.set(0, 0, 0);
+    this.player.mesh.position.copy(this.playerPos);
+    gameAudio.playPortal();
+    this.onSceneChange?.(zone);
   }
 
-  public isHome() {
-    return this.inHome;
+  public enterHome() { this.travelTo('home'); }
+  public enterVillage() { this.travelTo('village'); }
+  public enterForest() { this.travelTo('forest'); }
+  public isHome() { return this.inHome; }
+
+  private nearestConnection() {
+    for (const c of this.connections) {
+      if (Math.hypot(this.playerPos.x - c.x, this.playerPos.z - c.z) < 6.0) return c;
+    }
+    return null;
   }
 
-  // Unified interact: farm plot when home, otherwise NPC.
+  // Keep the player within the current zone's circular bounds.
+  private clampToZone() {
+    const origin = this.currentZone === 'forest' ? FOREST_ORIGIN
+      : this.currentZone === 'home' ? FARM_ORIGIN
+      : { x: 0, z: 0 };
+    const maxR = this.currentZone === 'home' ? 27 : 41;
+    const dx = this.playerPos.x - origin.x;
+    const dz = this.playerPos.z - origin.z;
+    const d = Math.hypot(dx, dz);
+    if (d > maxR) {
+      this.playerPos.x = origin.x + (dx / d) * maxR;
+      this.playerPos.z = origin.z + (dz / d) * maxR;
+    }
+  }
+
+  // Unified interact: zone signpost > farm plot (home) > nearby NPC.
   public interact() {
+    const conn = this.nearestConnection();
+    if (conn) {
+      this.travelTo(conn.target);
+      return;
+    }
     if (this.inHome) {
       const near = this.nearestPlotIndex();
       if (near >= 0) {
@@ -921,15 +977,23 @@ export class GameController {
     return g;
   }
 
-  // Per-frame while home: advance crop visuals + nearest-plot interaction prompt.
+  // Per-frame while home: advance the crop growth visuals.
   private updateFarm() {
     for (let i = 0; i < this.plotMeshes.length; i++) this.refreshPlotVisual(i);
+  }
 
-    const near = this.nearestPlotIndex();
+  // Per-frame interaction prompt for any zone: signpost > farm plot.
+  private updateZonePrompt() {
     let prompt: string | null = null;
-    if (near >= 0) {
-      const v = this.farm.view(near);
-      prompt = !v.crop ? '按 E 種植' : v.ready ? '按 E 收成' : '作物成長中…';
+    const conn = this.nearestConnection();
+    if (conn) {
+      prompt = `按 E 前往 ${conn.label}`;
+    } else if (this.inHome) {
+      const near = this.nearestPlotIndex();
+      if (near >= 0) {
+        const v = this.farm.view(near);
+        prompt = !v.crop ? '按 E 種植' : v.ready ? '按 E 收成' : '作物成長中…';
+      }
     }
     if (prompt !== this.lastPrompt) {
       this.lastPrompt = prompt;
@@ -1738,6 +1802,9 @@ export class GameController {
     // 3. COLLISION RESOLUTION (Against obstacles)
     this.resolveObstacleCollisions();
 
+    // 3b. Keep the player inside the current zone (no walking off into the void)
+    this.clampToZone();
+
     // 4. Update the actual 3D character mesh positions
     this.player.mesh.position.copy(this.playerPos);
     
@@ -2061,6 +2128,7 @@ export class GameController {
 
     // 2d. Farm crop growth visuals + interaction prompt while home
     if (this.inHome) this.updateFarm();
+    this.updateZonePrompt();
     this.updateMonsters(deltaTime, totalTime);
 
     // 3. Scenery fountain particles, spinning portals, etc.
