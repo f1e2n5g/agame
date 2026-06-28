@@ -195,7 +195,7 @@ export default function App() {
     {
       id: 'init-1',
       sender: '系統',
-      text: '歡迎來到普隆德拉廣場 3D！「星碎之兆」已降臨，請冒險者做好戰鬥準備。',
+      text: '歡迎來到暖暖鼴谷 Mossburrow！這是個溫馨的小村莊，去打理你自己的農場吧。',
       type: 'system',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     },

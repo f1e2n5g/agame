@@ -40,9 +40,11 @@ export class FarmBuilder {
     skirt.position.y = -0.4;
     group.add(skirt);
 
-    // 2. Cozy cottage (toward the back)
+    // 2. Cozy cottage (toward the back). Rotated so its door/windows face the
+    // fixed camera (which looks along +X) instead of showing a blank side wall.
     const cottage = new THREE.Group();
     cottage.position.set(0, 0, -9);
+    cottage.rotation.y = -Math.PI / 2;
     const body = new THREE.Mesh(new THREE.BoxGeometry(6, 3.2, 5), wallMat);
     body.position.y = 1.6;
     body.castShadow = true;

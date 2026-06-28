@@ -227,6 +227,8 @@ export class PlazaBuilder {
     npc.add(moodOrb);
     this.animatedMeshes.push({ mesh: moodOrb, type: 'npc_orb', param: Math.random() * Math.PI * 2 });
 
+    // Track so the GameController can turn NPCs to face the fixed camera.
+    this.npcMeshes.push(npc);
     scene.add(npc);
   }
 

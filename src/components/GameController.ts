@@ -300,6 +300,7 @@ export class GameController {
     this.createNpcMarkers();
     this.createQuestBeacon();
     this.buildFarm();
+    this.orientNpcsToCamera();
 
     this.player = new GameCharacter();
     this.player.mesh.position.copy(this.playerPos);
@@ -578,6 +579,15 @@ export class GameController {
   // ==========================================================================
   // Farm / personal home
   // ==========================================================================
+  // Turn NPC figures to face the fixed camera (Moer-style "planar" look) so we
+  // never see their backs. Setting rotation.y = cameraTheta points their front
+  // (+Z) toward the camera; a little jitter keeps them from looking robotic.
+  private orientNpcsToCamera() {
+    this.plazaBuilder.npcMeshes.forEach((npc) => {
+      npc.rotation.y = this.cameraTheta + (Math.random() - 0.5) * 0.22;
+    });
+  }
+
   private buildFarm() {
     this.farmScene = this.farmBuilder.build();
     this.scene.add(this.farmScene.group);
