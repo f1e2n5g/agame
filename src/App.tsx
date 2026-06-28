@@ -30,7 +30,7 @@ import {
   ChevronUp,
   PawPrint
 } from 'lucide-react';
-import { CollectibleItem, GameController } from './components/GameController';
+import { CollectibleItem, GameController, MonsterReward, PlayerDamageEvent } from './components/GameController';
 import { CHARACTERS, CharacterKey } from './components/Character';
 import { CROPS, CROP_LIST } from './game/crops';
 import { SaveClient, SaveData } from './game/SaveClient';
@@ -164,6 +164,13 @@ export default function App() {
     voucher: 0,
     total: 0
   });
+  const [battleExp, setBattleExp] = useState(0);
+  const [monsterKills, setMonsterKills] = useState(0);
+  const [loot, setLoot] = useState({
+    starHerb: 0,
+    windShard: 0,
+    charmFragment: 0
+  });
 
   // Stat attributes points allocation
   const [unusedPoints, setUnusedPoints] = useState(10);
@@ -202,7 +209,7 @@ export default function App() {
     {
       id: 'init-2',
       sender: '系統',
-      text: '點擊地面即可走過去；電腦也可用 WASD、手機可用左下搖桿。靠近 NPC 或農地按 E 互動。',
+      text: '點擊地面即可走過去；點紫色怪物可靠近，按 F 或近距離點怪物攻擊。靠近 NPC 或農地按 E 互動。',
       type: 'system',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
@@ -320,6 +327,16 @@ export default function App() {
       targetCount: 1,
       completed: false,
       rewardZeny: 350
+    },
+    {
+      id: 'battle_training',
+      title: '冒險訓練：討伐怪物',
+      description: '在村莊周邊擊倒 3 隻怪物，獲得戰鬥經驗與戰利品。',
+      target: '附近怪物',
+      progress: 0,
+      targetCount: 3,
+      completed: false,
+      rewardZeny: 520
     }
   ]);
 
@@ -391,6 +408,19 @@ export default function App() {
           total: prev.total + 1
         }));
         triggerToast(`探索發現：${item.name}（+${item.rewardZeny} Zeny）`);
+      },
+      (reward: MonsterReward) => {
+        setMonsterKills((kills) => kills + 1);
+        setBattleExp((exp) => exp + reward.exp);
+        setZeny((value) => value + reward.zeny);
+        setLoot((prev) => ({
+          ...prev,
+          [reward.lootKey]: prev[reward.lootKey] + 1
+        }));
+        triggerToast(`擊倒 ${reward.monsterName}：+${reward.exp} EXP、+${reward.zeny} 橡實、${reward.lootName} ×1`);
+      },
+      (event: PlayerDamageEvent) => {
+        setHp((value) => Math.max(1, value - event.damage));
       }
     );
 
@@ -481,6 +511,21 @@ export default function App() {
     setNpcError(null);
   }, [activeNPC?.id]);
 
+  useEffect(() => {
+    gameControllerRef.current?.setCombatStats(stats);
+  }, [stats]);
+
+  useEffect(() => {
+    const need = Math.max(120, level * 140);
+    if (battleExp < need) return;
+
+    setBattleExp((exp) => Math.max(0, exp - need));
+    setLevel((value) => value + 1);
+    setUnusedPoints((points) => points + 3);
+    gameAudio.playChime();
+    triggerToast(`戰鬥升級！獲得 3 點素質點。`);
+  }, [battleExp, level]);
+
   // Auto-scroll NPC chat
   useEffect(() => {
     if (npcChatEndRef.current) {
@@ -547,6 +592,10 @@ export default function App() {
           triggered = true;
         }
 
+        if (q.id === 'battle_training' && monsterKills >= q.targetCount) {
+          triggered = true;
+        }
+
         if (triggered) {
           // Grant Reward and level up
           triggerToast(`任務完成：${q.title}！（+${q.rewardZeny} Zeny，獲得經驗）`);
@@ -580,7 +629,7 @@ export default function App() {
       // re-render (previously a new array was returned on every coordinate tick).
       return anyChange ? next : prevQuests;
     });
-  }, [coords.x, coords.z, activeNPC, collection.total, collection.rune]);
+  }, [coords.x, coords.z, activeNPC, collection.total, collection.rune, monsterKills]);
 
   // Keep the world log pinned to the newest message so it is never hidden (#7)
   useEffect(() => {
@@ -953,6 +1002,8 @@ export default function App() {
   };
 
   const completedQuestCount = quests.filter((q) => q.completed).length;
+  const battleExpToNext = Math.max(120, level * 140);
+  const battleExpPercent = Math.max(0, Math.min(100, (battleExp / battleExpToNext) * 100));
   const hpPercent = Math.max(0, Math.min(100, (hp / maxHp) * 100));
   const spPercent = Math.max(0, Math.min(100, (sp / maxSp) * 100));
   const activeNpcProfile = activeNPC && isNpcId(activeNPC.id) ? npcDialogueProfiles[activeNPC.id] : null;
@@ -1174,6 +1225,34 @@ export default function App() {
                 <div className="h-full bg-gradient-to-r from-sky-500 to-teal-300 transition-all duration-300" style={{ width: `${spPercent}%` }} />
               </div>
             </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs font-bold">
+                <span className="flex items-center gap-1.5 text-violet-200"><Sword className="h-3.5 w-3.5" /> 戰鬥 EXP</span>
+                <span className="font-mono text-slate-300">{battleExp} / {battleExpToNext}</span>
+              </div>
+              <div className="meter-track">
+                <div className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-300 transition-all duration-300" style={{ width: `${battleExpPercent}%` }} />
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-lg border border-violet-300/15 bg-violet-300/8 p-2.5">
+            <div className="mb-2 flex items-center justify-between text-[0.68rem] font-bold text-violet-100">
+              <span className="flex items-center gap-1.5"><Sword className="h-3.5 w-3.5" /> 戰鬥成果</span>
+              <span className="font-mono text-fuchsia-100">擊倒 {monsterKills}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-[0.62rem]">
+              <div className="rounded-md border border-emerald-300/15 bg-emerald-300/10 px-2 py-1 text-emerald-100">
+                星露草 <span className="font-mono font-bold">{loot.starHerb}</span>
+              </div>
+              <div className="rounded-md border border-cyan-300/15 bg-cyan-300/10 px-2 py-1 text-cyan-100">
+                風晶 <span className="font-mono font-bold">{loot.windShard}</span>
+              </div>
+              <div className="rounded-md border border-pink-300/15 bg-pink-300/10 px-2 py-1 text-pink-100">
+                護符 <span className="font-mono font-bold">{loot.charmFragment}</span>
+              </div>
+            </div>
           </div>
 
           <div className="mt-4">
@@ -1274,10 +1353,11 @@ export default function App() {
             <canvas ref={minimapCanvasRef} width={150} height={150} className="block" />
           </div>
 
-          <div className="mt-3 grid grid-cols-3 gap-1 text-[0.62rem] text-slate-400">
+          <div className="mt-3 grid grid-cols-4 gap-1 text-[0.62rem] text-slate-400">
             <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-300" /> 我</span>
             <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-sm bg-rose-400" /> NPC</span>
-            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-cyan-300" /> 門</span>
+            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-violet-400" /> 怪</span>
+            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-cyan-300" /> 物</span>
           </div>
         </section>
 
@@ -1298,7 +1378,9 @@ export default function App() {
                 ? Math.min(collection.total, q.targetCount)
                 : q.id === 'rune_hunter'
                   ? Math.min(collection.rune, q.targetCount)
-                  : q.progress;
+                  : q.id === 'battle_training'
+                    ? Math.min(monsterKills, q.targetCount)
+                    : q.progress;
 
               return (
                 <div key={q.id} className="rounded-lg border border-slate-700/45 bg-slate-950/34 p-2.5">

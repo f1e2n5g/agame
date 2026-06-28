@@ -27,6 +27,42 @@ export interface CollectibleItem {
   rewardZeny: number;
 }
 
+export interface MonsterReward {
+  monsterId: string;
+  monsterName: string;
+  exp: number;
+  zeny: number;
+  lootKey: 'starHerb' | 'windShard' | 'charmFragment';
+  lootName: string;
+}
+
+export interface PlayerDamageEvent {
+  monsterName: string;
+  damage: number;
+}
+
+interface MonsterEntity {
+  id: string;
+  name: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  exp: number;
+  zeny: number;
+  lootKey: MonsterReward['lootKey'];
+  lootName: string;
+  spawn: THREE.Vector3;
+  mesh: THREE.Group;
+  hpFill: THREE.Mesh;
+  nameplate: THREE.Sprite;
+  speed: number;
+  radius: number;
+  attackCooldown: number;
+  respawnAt: number;
+  alive: boolean;
+  hitFlash: number;
+}
+
 // Snapshot of all sky/light values for one time-of-day, used to tween between them
 interface EnvState {
   bg: THREE.Color;
@@ -100,6 +136,8 @@ export class GameController {
   private onChatMessage: (msg: ChatMessage) => void;
   private onSettingChange: (time: TimeOfDay) => void;
   private onCollectible: (item: CollectibleItem) => void;
+  private onMonsterDefeated: (reward: MonsterReward) => void;
+  private onPlayerDamaged: (event: PlayerDamageEvent) => void;
 
   // Game state
   private animationFrameId: number | null = null;
@@ -116,6 +154,8 @@ export class GameController {
   private skyShipCooldown = 0;
   private collectibles: (CollectibleItem & { mesh: THREE.Group; collected: boolean })[] = [];
   private discoveredEasterEggs = new Set<string>();
+  private monsters: MonsterEntity[] = [];
+  private combatPower = { str: 1, dex: 1, luk: 1 };
 
   // Quest guidance: a glowing beacon + minimap marker pointing at the current objective
   private activeQuestId: string | null = null;
@@ -255,7 +295,9 @@ export class GameController {
     onActiveNPCUpdate: (npc: GameNPC | null) => void,
     onChatMessage: (msg: ChatMessage) => void,
     onSettingChange: (time: TimeOfDay) => void,
-    onCollectible: (item: CollectibleItem) => void = () => {}
+    onCollectible: (item: CollectibleItem) => void = () => {},
+    onMonsterDefeated: (reward: MonsterReward) => void = () => {},
+    onPlayerDamaged: (event: PlayerDamageEvent) => void = () => {}
   ) {
     this.container = container;
     this.canvas = canvas;
@@ -264,6 +306,8 @@ export class GameController {
     this.onChatMessage = onChatMessage;
     this.onSettingChange = onSettingChange;
     this.onCollectible = onCollectible;
+    this.onMonsterDefeated = onMonsterDefeated;
+    this.onPlayerDamaged = onPlayerDamaged;
 
     this.clock = new THREE.Clock();
 
@@ -297,6 +341,7 @@ export class GameController {
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
+    this.createMonsters();
     this.buildFarm();
     this.orientNpcsToCamera();
 
@@ -405,6 +450,118 @@ export class GameController {
     });
   }
 
+  private createMonsterModel(color: number, accent: number) {
+    const group = new THREE.Group();
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.08,
+      roughness: 0.68,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: accent,
+      emissive: accent,
+      emissiveIntensity: 0.38,
+      roughness: 0.35,
+    });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.62, 18, 12), bodyMat);
+    body.position.y = 0.62;
+    body.scale.set(1.0, 0.82, 0.92);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 5), accentMat);
+    crest.position.set(0, 1.23, 0.05);
+    crest.rotation.x = -0.25;
+    crest.castShadow = true;
+    group.add(crest);
+
+    [-0.22, 0.22].forEach((x) => {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), eyeMat);
+      eye.position.set(x, 0.72, -0.54);
+      group.add(eye);
+    });
+
+    const aura = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.025, 6, 30),
+      new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.55, depthWrite: false })
+    );
+    aura.position.y = 0.08;
+    aura.rotation.x = -Math.PI / 2;
+    group.add(aura);
+
+    return group;
+  }
+
+  private createMonsterHpBar() {
+    const holder = new THREE.Group();
+    holder.position.y = 1.72;
+
+    const bg = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.05, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x250b16, transparent: true, opacity: 0.86, side: THREE.DoubleSide })
+    );
+    holder.add(bg);
+
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.0, 0.075),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide })
+    );
+    fill.position.z = -0.01;
+    holder.add(fill);
+
+    return { holder, fill };
+  }
+
+  private createMonsters() {
+    const defs = [
+      { id: 'star-slime', name: '星露史萊姆', level: 1, hp: 48, exp: 32, zeny: 34, lootKey: 'starHerb' as const, lootName: '星露草', x: -18, z: 18, color: 0x7dd3fc, accent: 0xfef08a, speed: 1.55 },
+      { id: 'wind-sprite', name: '風晶守衛', level: 2, hp: 72, exp: 48, zeny: 48, lootKey: 'windShard' as const, lootName: '風晶碎片', x: 19, z: -17, color: 0x86efac, accent: 0x67e8f9, speed: 1.85 },
+      { id: 'charm-wisp', name: '護符幽光', level: 3, hp: 92, exp: 66, zeny: 64, lootKey: 'charmFragment' as const, lootName: '護符碎片', x: -23, z: -16, color: 0xc4b5fd, accent: 0xf9a8d4, speed: 1.35 },
+      { id: 'sky-sentinel', name: '空島哨兵', level: 4, hp: 120, exp: 92, zeny: 82, lootKey: 'windShard' as const, lootName: '高純度風晶', x: 24, z: 21, color: 0xfde68a, accent: 0x38bdf8, speed: 1.5 },
+    ];
+
+    defs.forEach((def) => {
+      const mesh = this.createMonsterModel(def.color, def.accent);
+      mesh.position.set(def.x, 0, def.z);
+      this.scene.add(mesh);
+
+      const { holder, fill } = this.createMonsterHpBar();
+      mesh.add(holder);
+
+      const nameplate = this.makeTextSprite(`Lv${def.level} ${def.name}`, 'rgba(88,28,135,0.78)');
+      nameplate.scale.set(2.1, 0.74, 1);
+      nameplate.position.set(def.x, 2.25, def.z);
+      this.scene.add(nameplate);
+
+      this.monsters.push({
+        id: def.id,
+        name: def.name,
+        level: def.level,
+        hp: def.hp,
+        maxHp: def.hp,
+        exp: def.exp,
+        zeny: def.zeny,
+        lootKey: def.lootKey,
+        lootName: def.lootName,
+        spawn: new THREE.Vector3(def.x, 0, def.z),
+        mesh,
+        hpFill: fill,
+        nameplate,
+        speed: def.speed,
+        radius: 0.7,
+        attackCooldown: 1.2 + Math.random() * 0.5,
+        respawnAt: 0,
+        alive: true,
+        hitFlash: 0,
+      });
+    });
+  }
+
   // A tall translucent light pillar that marks the current quest objective
   private createQuestBeacon() {
     const group = new THREE.Group();
@@ -478,6 +635,8 @@ export class GameController {
       target = this.nearestCollectible();
     } else if (id === 'rune_hunter') {
       target = this.nearestCollectible('rune');
+    } else if (id === 'battle_training') {
+      target = this.nearestMonster();
     }
 
     this.questTarget = target;
@@ -512,6 +671,28 @@ export class GameController {
       if (d < bestDist) { bestDist = d; best = { x: item.x, z: item.z }; }
     });
     return best;
+  }
+
+  private nearestMonster(): { x: number; z: number } | null {
+    let best: { x: number; z: number } | null = null;
+    let bestDist = Infinity;
+    this.monsters.forEach((monster) => {
+      if (!monster.alive) return;
+      const d = (monster.mesh.position.x - this.playerPos.x) ** 2 + (monster.mesh.position.z - this.playerPos.z) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = { x: monster.mesh.position.x, z: monster.mesh.position.z };
+      }
+    });
+    return best;
+  }
+
+  public setCombatStats(stats: { STR: number; DEX: number; LUK: number }) {
+    this.combatPower = {
+      str: Math.max(1, stats.STR || 1),
+      dex: Math.max(1, stats.DEX || 1),
+      luk: Math.max(1, stats.LUK || 1),
+    };
   }
 
   // Swap the player's visible character model (knight/mage/rogue/barbarian)
@@ -1095,6 +1276,10 @@ export class GameController {
       if (active && this.isEditableTarget(active)) active.blur();
 
       this.isPointerDown = true;
+      if (this.attackOrTargetMonsterFromScreen(e.clientX, e.clientY)) {
+        this.isPointerDown = false;
+        return;
+      }
       this.moveToScreenPoint(e.clientX, e.clientY);
     };
 
@@ -1144,6 +1329,44 @@ export class GameController {
     this.setMoveTarget(hit.x, hit.z);
   }
 
+  private attackOrTargetMonsterFromScreen(clientX: number, clientY: number) {
+    if (this.inHome || this.monsters.length === 0) return false;
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const roots = this.monsters.filter((monster) => monster.alive).map((monster) => monster.mesh);
+    const hits = this.raycaster.intersectObjects(roots, true);
+    if (hits.length === 0) return false;
+
+    const monster = this.monsters.find((candidate) => {
+      if (!candidate.alive) return false;
+      return hits.some((hit) => {
+        let obj: THREE.Object3D | null = hit.object;
+        while (obj) {
+          if (obj === candidate.mesh) return true;
+          obj = obj.parent;
+        }
+        return false;
+      });
+    });
+    if (!monster) return false;
+
+    const dist = Math.hypot(monster.mesh.position.x - this.playerPos.x, monster.mesh.position.z - this.playerPos.z);
+    if (dist <= 2.35) {
+      this.clearMoveTarget();
+      this.triggerSwordSwing();
+    } else {
+      const dx = this.playerPos.x - monster.mesh.position.x;
+      const dz = this.playerPos.z - monster.mesh.position.z;
+      const len = Math.hypot(dx, dz) || 1;
+      this.setMoveTarget(monster.mesh.position.x + (dx / len) * 1.25, monster.mesh.position.z + (dz / len) * 1.25);
+    }
+    return true;
+  }
+
   private setMoveTarget(x: number, z: number) {
     if (!this.moveTarget) this.moveTarget = new THREE.Vector3();
     this.moveTarget.set(x, 0, z);
@@ -1173,6 +1396,7 @@ export class GameController {
     if (!this.player.isAttacking) {
       this.player.triggerAttack();
       gameAudio.playSlash();
+      const hit = this.hitNearestMonster();
 
       // Broadcast the swing so other players see our attack animation.
       this.net?.sendState(this.playerPos.x, this.playerPos.z, this.player.mesh.rotation.y, 'attack');
@@ -1181,11 +1405,208 @@ export class GameController {
       this.onChatMessage({
         id: Math.random().toString(),
         sender: '你',
-        text: '你朝空中揮出了一劍！',
+        text: hit ? hit : '你朝空中揮出了一劍！',
         type: 'player',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       });
     }
+  }
+
+  private hitNearestMonster(): string | null {
+    if (this.inHome) return null;
+
+    const facing = new THREE.Vector3(Math.sin(this.player.mesh.rotation.y), 0, Math.cos(this.player.mesh.rotation.y));
+    let target: MonsterEntity | null = null;
+    let bestScore = Infinity;
+
+    this.monsters.forEach((monster) => {
+      if (!monster.alive) return;
+      const dx = monster.mesh.position.x - this.playerPos.x;
+      const dz = monster.mesh.position.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 2.45) return;
+
+      const dir = new THREE.Vector3(dx / (dist || 1), 0, dz / (dist || 1));
+      const dot = facing.dot(dir);
+      if (dist > 1.45 && dot < -0.15) return;
+
+      const score = dist - dot * 0.7;
+      if (score < bestScore) {
+        bestScore = score;
+        target = monster;
+      }
+    });
+
+    if (!target) return null;
+
+    const crit = Math.random() < Math.min(0.32, 0.08 + this.combatPower.dex * 0.018 + this.combatPower.luk * 0.01);
+    const damage = Math.round(18 + this.combatPower.str * 5 + Math.random() * 10) * (crit ? 2 : 1);
+    this.damageMonster(target, damage);
+    return `${crit ? '會心一擊！' : '命中！'}對 ${target.name} 造成 ${damage} 傷害。`;
+  }
+
+  private damageMonster(monster: MonsterEntity, damage: number) {
+    monster.hp = Math.max(0, monster.hp - damage);
+    monster.hitFlash = 0.18;
+    this.updateMonsterHp(monster);
+
+    const body = monster.mesh.children[0] as THREE.Mesh | undefined;
+    const mat = body?.material as THREE.MeshStandardMaterial | undefined;
+    if (mat?.emissive) {
+      mat.emissive.setHex(0xffffff);
+      mat.emissiveIntensity = 0.65;
+    }
+
+    if (monster.hp <= 0) {
+      this.defeatMonster(monster);
+    } else {
+      const awayX = monster.mesh.position.x - this.playerPos.x;
+      const awayZ = monster.mesh.position.z - this.playerPos.z;
+      const awayLen = Math.hypot(awayX, awayZ) || 1;
+      monster.mesh.position.x += (awayX / awayLen) * 0.32;
+      monster.mesh.position.z += (awayZ / awayLen) * 0.32;
+    }
+  }
+
+  private defeatMonster(monster: MonsterEntity) {
+    monster.alive = false;
+    monster.mesh.visible = false;
+    monster.nameplate.visible = false;
+    monster.respawnAt = this.clock.getElapsedTime() + 10 + monster.level * 1.5;
+
+    const luckBonus = Math.floor(this.combatPower.luk * 1.5);
+    const reward: MonsterReward = {
+      monsterId: monster.id,
+      monsterName: monster.name,
+      exp: monster.exp,
+      zeny: monster.zeny + luckBonus,
+      lootKey: monster.lootKey,
+      lootName: monster.lootName,
+    };
+
+    gameAudio.playChime();
+    this.spawnLootSparkle(monster.mesh.position.x, monster.mesh.position.z, monster.lootKey);
+    this.onMonsterDefeated(reward);
+    this.onChatMessage({
+      id: Math.random().toString(),
+      sender: '戰鬥',
+      text: `擊倒 ${monster.name}，獲得 ${reward.exp} EXP、${reward.zeny} 橡實，拾取 ${reward.lootName}。`,
+      type: 'ambient',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+  }
+
+  private spawnLootSparkle(x: number, z: number, lootKey: MonsterReward['lootKey']) {
+    const color = lootKey === 'starHerb' ? 0xa7f3d0 : lootKey === 'windShard' ? 0x67e8f9 : 0xf9a8d4;
+    const sparkle = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.26, 0),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })
+    );
+    sparkle.position.set(x, 0.9, z);
+    sparkle.userData.life = 1.0;
+    sparkle.userData.baseY = 0.9;
+    sparkle.userData.kind = 'lootSparkle';
+    this.scene.add(sparkle);
+  }
+
+  private updateMonsterHp(monster: MonsterEntity) {
+    const pct = Math.max(0, monster.hp / monster.maxHp);
+    monster.hpFill.scale.x = pct;
+    monster.hpFill.position.x = -(1 - pct) * 0.5;
+    const mat = monster.hpFill.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(pct > 0.55 ? 0x4ade80 : pct > 0.25 ? 0xfacc15 : 0xfb7185);
+  }
+
+  private respawnMonster(monster: MonsterEntity) {
+    monster.hp = monster.maxHp;
+    monster.alive = true;
+    monster.attackCooldown = 1.2;
+    monster.mesh.position.copy(monster.spawn);
+    monster.mesh.visible = true;
+    monster.nameplate.visible = true;
+    this.updateMonsterHp(monster);
+  }
+
+  private updateMonsters(deltaTime: number, time: number) {
+    if (this.inHome) return;
+
+    this.monsters.forEach((monster, index) => {
+      if (!monster.alive) {
+        if (time >= monster.respawnAt) this.respawnMonster(monster);
+        return;
+      }
+
+      const dx = this.playerPos.x - monster.mesh.position.x;
+      const dz = this.playerPos.z - monster.mesh.position.z;
+      const dist = Math.hypot(dx, dz);
+      const chase = dist < 9.5;
+      let targetX = monster.spawn.x + Math.sin(time * 0.34 + index * 2.1) * 2.5;
+      let targetZ = monster.spawn.z + Math.cos(time * 0.27 + index * 1.7) * 2.5;
+
+      if (chase) {
+        targetX = this.playerPos.x;
+        targetZ = this.playerPos.z;
+      }
+
+      if (dist > 1.25 || !chase) {
+        const mx = targetX - monster.mesh.position.x;
+        const mz = targetZ - monster.mesh.position.z;
+        const md = Math.hypot(mx, mz);
+        if (md > 0.08) {
+          const speed = monster.speed * (chase ? 1.25 : 0.55);
+          monster.mesh.position.x += (mx / md) * speed * deltaTime;
+          monster.mesh.position.z += (mz / md) * speed * deltaTime;
+        }
+      }
+
+      monster.mesh.position.y = Math.sin(time * 2.4 + index) * 0.08;
+      monster.mesh.rotation.y = Math.atan2(dx, dz);
+      monster.nameplate.position.set(monster.mesh.position.x, 2.25, monster.mesh.position.z);
+
+      monster.attackCooldown -= deltaTime;
+      if (chase && dist < 1.55 && monster.attackCooldown <= 0) {
+        const damage = 5 + monster.level * 3;
+        monster.attackCooldown = 1.7;
+        this.onPlayerDamaged({ monsterName: monster.name, damage });
+        this.onChatMessage({
+          id: Math.random().toString(),
+          sender: monster.name,
+          text: `反擊造成 ${damage} 傷害。`,
+          type: 'ambient',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+      }
+
+      if (monster.hitFlash > 0) {
+        monster.hitFlash -= deltaTime;
+        if (monster.hitFlash <= 0) {
+          const body = monster.mesh.children[0] as THREE.Mesh | undefined;
+          const mat = body?.material as THREE.MeshStandardMaterial | undefined;
+          if (mat?.emissive) {
+            mat.emissive.setHex((mat.color as THREE.Color).getHex());
+            mat.emissiveIntensity = 0.08;
+          }
+        }
+      }
+    });
+
+    const expired: THREE.Object3D[] = [];
+    this.scene.children.forEach((child) => {
+      if (child.userData.kind !== 'lootSparkle') return;
+      child.userData.life -= deltaTime;
+      child.position.y = child.userData.baseY + Math.sin((1 - child.userData.life) * Math.PI) * 0.85;
+      child.rotation.y += deltaTime * 4;
+      const mesh = child as THREE.Mesh;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, child.userData.life);
+      if (child.userData.life <= 0) expired.push(child);
+    });
+    expired.forEach((child) => {
+      this.scene.remove(child);
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material)?.dispose();
+    });
   }
 
   public triggerJump() {
@@ -1473,7 +1894,7 @@ export class GameController {
     });
 
     // "Collect" quests track the nearest remaining item, so keep the beacon current.
-    if (this.activeQuestId === 'field_collector' || this.activeQuestId === 'rune_hunter' || this.activeQuestId === 'towers') {
+    if (this.activeQuestId === 'field_collector' || this.activeQuestId === 'rune_hunter' || this.activeQuestId === 'towers' || this.activeQuestId === 'battle_training') {
       this.refreshQuestTarget();
     }
 
@@ -1637,6 +2058,7 @@ export class GameController {
 
     // 2d. Farm crop growth visuals + interaction prompt while home
     if (this.inHome) this.updateFarm();
+    this.updateMonsters(deltaTime, totalTime);
 
     // 3. Scenery fountain particles, spinning portals, etc.
     this.plazaBuilder.animateWorld(totalTime, deltaTime);
@@ -1704,6 +2126,20 @@ export class GameController {
       ctx.fillStyle = item.type === 'potion' ? '#fb7185' : item.type === 'rune' ? '#38bdf8' : '#facc15';
       ctx.fillRect(-3, -3, 6, 6);
       ctx.restore();
+    });
+
+    // G1. Draw active monsters
+    this.monsters.forEach((monster) => {
+      if (!monster.alive) return;
+      const mx = clampToMap(center + monster.mesh.position.x * mapScale);
+      const mz = clampToMap(center + monster.mesh.position.z * mapScale);
+      ctx.fillStyle = '#a855f7';
+      ctx.strokeStyle = '#f0abfc';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(mx, mz, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     });
 
     // G2. Draw active quest objective marker (pulsing golden ring + arrow from player)
@@ -1777,6 +2213,13 @@ export class GameController {
       mat.dispose();
     });
     this.remotePlayers.clear();
+
+    this.monsters.forEach((monster) => {
+      this.scene.remove(monster.nameplate);
+      const mat = monster.nameplate.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    });
 
     // Sprites aren't THREE.Mesh, so dispose their materials/textures explicitly
     this.npcMarkers.forEach((sprite) => {
