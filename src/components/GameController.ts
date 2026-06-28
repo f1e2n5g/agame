@@ -60,11 +60,11 @@ export class GameController {
   // Camera Settings — fixed cozy over-shoulder/overhead follow (Moer/tap-to-move
   // style). The camera no longer free-rotates with the pointer, which removes the
   // "jumpy camera" problem on touch. These stay constant; only position follows.
-  private cameraDistance = 9.5;
+  private cameraDistance = 8.0;
   private cameraTheta = -Math.PI / 2; // horizontal angle (fixed)
-  private cameraPhi = 0.92;           // vertical angle (fixed, fairly top-down)
+  private cameraPhi = 0.58;           // vertical angle (fixed; lower = more oblique, character clearly visible)
   private targetCameraTheta = -Math.PI / 2;
-  private targetCameraPhi = 0.92;
+  private targetCameraPhi = 0.58;
   private minPhi = 0.05;
   private maxPhi = Math.PI / 2 - 0.05;
 
@@ -583,8 +583,10 @@ export class GameController {
   // never see their backs. Setting rotation.y = cameraTheta points their front
   // (+Z) toward the camera; a little jitter keeps them from looking robotic.
   private orientNpcsToCamera() {
+    // Face the camera but turned ~25° for a natural 3/4 stance (not dead-on),
+    // plus a little jitter so they aren't all identical.
     this.plazaBuilder.npcMeshes.forEach((npc) => {
-      npc.rotation.y = this.cameraTheta + (Math.random() - 0.5) * 0.22;
+      npc.rotation.y = this.cameraTheta + 0.45 + (Math.random() - 0.5) * 0.3;
     });
   }
 
