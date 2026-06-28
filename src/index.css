@@ -6,11 +6,26 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+html,
 body {
   margin: 0;
   overflow: hidden;
   background-color: #071016;
   user-select: none;
+  /* Stop the browser from scrolling / overscroll-bouncing / pinch-zooming when
+     the player drags or taps on the 3D world (the mobile "jumpy camera" cause). */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#webgl-canvas {
+  touch-action: none;
 }
 
 @layer base {

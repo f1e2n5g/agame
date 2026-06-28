@@ -57,12 +57,14 @@ export class GameController {
   public player: GameCharacter;
   private plazaBuilder: PlazaBuilder;
 
-  // Camera Settings (Third Person)
-  private cameraDistance = 6.0;
-  private cameraTheta = -Math.PI / 2; // horizontal rotation
-  private cameraPhi = Math.PI / 4;   // vertical rotation
+  // Camera Settings — fixed cozy over-shoulder/overhead follow (Moer/tap-to-move
+  // style). The camera no longer free-rotates with the pointer, which removes the
+  // "jumpy camera" problem on touch. These stay constant; only position follows.
+  private cameraDistance = 9.5;
+  private cameraTheta = -Math.PI / 2; // horizontal angle (fixed)
+  private cameraPhi = 0.92;           // vertical angle (fixed, fairly top-down)
   private targetCameraTheta = -Math.PI / 2;
-  private targetCameraPhi = Math.PI / 4;
+  private targetCameraPhi = 0.92;
   private minPhi = 0.05;
   private maxPhi = Math.PI / 2 - 0.05;
 
@@ -79,6 +81,12 @@ export class GameController {
   public joystickDir = new THREE.Vector2(0, 0);
   public virtualKeys: Record<string, boolean> = {};
   private playerRadius = 0.45;
+
+  // Tap / click-to-move (primary input; WASD + joystick remain as alternatives)
+  private moveTarget: THREE.Vector3 | null = null;
+  private raycaster = new THREE.Raycaster();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private tapMarker: THREE.Mesh | null = null;
 
   // Inputs
   private keys: { [key: string]: boolean } = {};
@@ -597,6 +605,7 @@ export class GameController {
     if (this.inHome) return;
     this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
     this.inHome = true;
+    this.clearMoveTarget();
     this.playerPos.copy(this.farmScene.spawn);
     this.playerVel.set(0, 0, 0);
     this.player.mesh.position.copy(this.playerPos);
@@ -607,6 +616,7 @@ export class GameController {
   public enterVillage() {
     if (!this.inHome) return;
     this.inHome = false;
+    this.clearMoveTarget();
     this.playerPos.copy(this.villageSpawn);
     this.playerVel.set(0, 0, 0);
     this.player.mesh.position.copy(this.playerPos);
@@ -1064,39 +1074,23 @@ export class GameController {
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
 
-    // Mouse drag camera controls (inside container)
+    // Tap / drag to move: tapping the ground walks the player there; holding and
+    // dragging continuously steers (Moer-style). The camera is fixed, so there is
+    // no rotation to fight on touch.
     const handlePointerDown = (e: PointerEvent) => {
-      // Only initiate camera drag if the user specifically touched the 3D canvas,
-      // preventing virtual joysticks and UI buttons from dragging the camera.
-      if (e.button === 0 && e.target === this.canvas) { 
-        // Clicking the 3D world returns keyboard focus from any UI text field,
-        // so the player can immediately move again without hunting for blank space.
-        const active = document.activeElement as HTMLElement | null;
-        if (active && this.isEditableTarget(active)) active.blur();
+      if (e.button !== 0 || e.target !== this.canvas) return;
 
-        this.triggerSwordSwing();
-        
-        this.isPointerDown = true;
-        this.prevPointerX = e.clientX;
-        this.prevPointerY = e.clientY;
-      }
+      // Tapping the world returns keyboard focus from any UI text field.
+      const active = document.activeElement as HTMLElement | null;
+      if (active && this.isEditableTarget(active)) active.blur();
+
+      this.isPointerDown = true;
+      this.moveToScreenPoint(e.clientX, e.clientY);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!this.isPointerDown) return;
-      const dx = e.clientX - this.prevPointerX;
-      const dy = e.clientY - this.prevPointerY;
-
-      // Update camera rotation targets
-      const sensitivity = 0.007;
-      this.targetCameraTheta -= dx * sensitivity;
-      this.targetCameraPhi += dy * sensitivity;
-      
-      // Bound vertical looking angle
-      this.targetCameraPhi = Math.max(this.minPhi, Math.min(this.maxPhi, this.targetCameraPhi));
-
-      this.prevPointerX = e.clientX;
-      this.prevPointerY = e.clientY;
+      this.moveToScreenPoint(e.clientX, e.clientY);
     };
 
     const handlePointerUp = () => {
@@ -1115,6 +1109,54 @@ export class GameController {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
+  }
+
+  // Raycast a screen point onto the ground plane and set it as the walk target.
+  private moveToScreenPoint(clientX: number, clientY: number) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return;
+
+    // Clamp so a tap near the horizon doesn't fling the player across the map.
+    const maxStep = 26;
+    const dx = hit.x - this.playerPos.x;
+    const dz = hit.z - this.playerPos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > maxStep) {
+      hit.x = this.playerPos.x + (dx / d) * maxStep;
+      hit.z = this.playerPos.z + (dz / d) * maxStep;
+    }
+    this.setMoveTarget(hit.x, hit.z);
+  }
+
+  private setMoveTarget(x: number, z: number) {
+    if (!this.moveTarget) this.moveTarget = new THREE.Vector3();
+    this.moveTarget.set(x, 0, z);
+    this.showTapMarker(x, z);
+  }
+
+  private clearMoveTarget() {
+    this.moveTarget = null;
+    if (this.tapMarker) this.tapMarker.visible = false;
+  }
+
+  private showTapMarker(x: number, z: number) {
+    if (!this.tapMarker) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.35, 0.5, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      this.tapMarker = ring;
+      this.scene.add(ring);
+    }
+    this.tapMarker.position.set(x, 0.06, z);
+    this.tapMarker.visible = true;
   }
 
   private triggerSwordSwing() {
@@ -1193,28 +1235,48 @@ export class GameController {
     // Virtual Joystick inputs (overrides if active)
     if (this.joystickDir.lengthSq() > 0.01) {
       moveDir.x = this.joystickDir.x;
-      moveDir.z = -this.joystickDir.y; // Inverted because negative Y on screen is forward
+      moveDir.z = -this.joystickDir.y; // negative screen-Y is forward
+    }
+
+    // Manual input (keyboard / joystick) cancels any pending tap-to-move target.
+    const manualInput = moveDir.lengthSq() > 0.1;
+    let worldMove = false;
+    if (manualInput) {
+      this.clearMoveTarget();
+    } else if (this.moveTarget) {
+      const tdx = this.moveTarget.x - this.playerPos.x;
+      const tdz = this.moveTarget.z - this.playerPos.z;
+      const td = Math.hypot(tdx, tdz);
+      if (td < 0.45) {
+        this.clearMoveTarget(); // arrived
+      } else {
+        moveDir.set(tdx / td, 0, tdz / td); // already world-space + normalized
+        worldMove = true;
+      }
     }
 
     const hasInput = moveDir.lengthSq() > 0.1;
-    
-    // Normalize and orient movement relative to camera look direction
+    const moveSpeed = 7.6;
+
     if (hasInput) {
-      moveDir.normalize();
+      let targetVelX: number;
+      let targetVelZ: number;
+      if (worldMove) {
+        // Tap-to-move: head straight toward the world target.
+        targetVelX = moveDir.x * moveSpeed;
+        targetVelZ = moveDir.z * moveSpeed;
+      } else {
+        // Keyboard/joystick: relative to the (fixed) camera angle.
+        moveDir.normalize();
+        const forwardVec = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.cameraTheta);
+        const rightVec = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.cameraTheta);
+        targetVelX = (forwardVec.x * moveDir.z + rightVec.x * moveDir.x) * moveSpeed;
+        targetVelZ = (forwardVec.z * moveDir.z + rightVec.z * moveDir.x) * moveSpeed;
+      }
 
-      // Transform moveDir relative to current camera horizontal angle
-      const forwardVec = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.cameraTheta);
-      const rightVec = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.cameraTheta);
-
-      const moveSpeed = 7.6; // a touch brisker so single taps feel responsive
-      const targetVelX = (forwardVec.x * moveDir.z + rightVec.x * moveDir.x) * moveSpeed;
-      const targetVelZ = (forwardVec.z * moveDir.z + rightVec.z * moveDir.x) * moveSpeed;
-
-      // Smooth acceleration
+      // Smooth acceleration + face the movement direction.
       this.playerVel.x += (targetVelX - this.playerVel.x) * 12 * deltaTime;
       this.playerVel.z += (targetVelZ - this.playerVel.z) * 12 * deltaTime;
-
-      // Calculate facing direction
       this.playerFacingAngle = Math.atan2(this.playerVel.x, this.playerVel.z);
     } else {
       // Rapid slide/deceleration

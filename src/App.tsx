@@ -202,7 +202,7 @@ export default function App() {
     {
       id: 'init-2',
       sender: '系統',
-      text: '使用 WASD 移動，空白鍵跳躍，F 或滑鼠左鍵攻擊。靠近發光光柱與 NPC 互動。',
+      text: '點擊地面即可走過去；電腦也可用 WASD、手機可用左下搖桿。靠近 NPC 或農地按 E 互動。',
       type: 'system',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
@@ -1558,12 +1558,12 @@ export default function App() {
             </div>
             <div className="grid gap-2 text-sm sm:grid-cols-2">
               {[
-                ['WASD / 方向鍵', '在廣場中移動'],
-                ['空白鍵', '跳躍'],
-                ['F / 滑鼠左鍵', '揮劍'],
-                ['E', '與附近 NPC 交談'],
-                ['滑鼠拖曳', '旋轉鏡頭'],
-                ['虛擬搖桿', '手機版移動'],
+                ['點擊 / 觸控地面', '角色走到該處（主要操作）'],
+                ['WASD / 方向鍵', '移動（電腦）'],
+                ['虛擬搖桿', '移動（手機）'],
+                ['空白鍵 / B', '跳躍'],
+                ['F / A', '揮劍'],
+                ['E / A', '與 NPC 或農地互動'],
               ].map(([key, label]) => (
                 <div key={key} className="rounded-lg border border-slate-700/55 bg-slate-950/36 p-3">
                   <div className="font-mono text-xs font-bold text-cyan-100">{key}</div>
