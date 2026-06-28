@@ -338,6 +338,7 @@ export class GameController {
     // Build World & Player — cozy Mossburrow village (replaces the RO plaza)
     this.plazaBuilder = new PlazaBuilder();
     this.plazaBuilder.buildVillage(this.scene, true);
+    this.plazaBuilder.buildSkyArchipelago(this.scene); // restored: floating sky islands + docks
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
@@ -1767,7 +1768,9 @@ export class GameController {
     // Collect glowing field items
     this.checkCollectibles();
 
-    // (RO portal / sky-dock teleporters removed for the cozy village.)
+    // Sky-island dock teleporters (restored). The RO ground portal stays disabled.
+    this.checkSkyDocks(deltaTime);
+    this.checkSkyEasterEggs();
 
     // Alert React UI on coordinate updates
     this.onPositionUpdate({ x: this.playerPos.x, z: this.playerPos.z });
@@ -2081,6 +2084,14 @@ export class GameController {
     const center = size / 2;
     const clampToMap = (value: number) => Math.max(8, Math.min(size - 8, value));
 
+    // Align the minimap to the fixed camera so it matches what the player sees:
+    // forward (world +X) points UP, world +Z points RIGHT. (Previously world X/Z
+    // mapped straight to canvas X/Y, which is why the cursor moved the wrong way.)
+    const toMap = (wx: number, wz: number) => ({
+      x: clampToMap(center + wz * mapScale),
+      y: clampToMap(center - wx * mapScale),
+    });
+
     // A. Cozy grass ground + lighter centre
     ctx.fillStyle = '#5aa64a';
     ctx.beginPath();
@@ -2104,11 +2115,10 @@ export class GameController {
 
     // E. NPC dots
     this.npcs.forEach((npc) => {
-      const nx = center + npc.x * mapScale;
-      const nz = center + npc.z * mapScale;
+      const p = toMap(npc.x, npc.z);
       ctx.fillStyle = '#ef5b8c';
       ctx.beginPath();
-      ctx.arc(nx, nz, 3.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1;
@@ -2118,10 +2128,9 @@ export class GameController {
     // G. Draw Collectibles
     this.collectibles.forEach((item) => {
       if (item.collected) return;
-      const ix = center + item.x * mapScale;
-      const iz = center + item.z * mapScale;
+      const p = toMap(item.x, item.z);
       ctx.save();
-      ctx.translate(ix, iz);
+      ctx.translate(p.x, p.y);
       ctx.rotate(Math.PI / 4);
       ctx.fillStyle = item.type === 'potion' ? '#fb7185' : item.type === 'rune' ? '#38bdf8' : '#facc15';
       ctx.fillRect(-3, -3, 6, 6);
@@ -2131,44 +2140,42 @@ export class GameController {
     // G1. Draw active monsters
     this.monsters.forEach((monster) => {
       if (!monster.alive) return;
-      const mx = clampToMap(center + monster.mesh.position.x * mapScale);
-      const mz = clampToMap(center + monster.mesh.position.z * mapScale);
+      const p = toMap(monster.mesh.position.x, monster.mesh.position.z);
       ctx.fillStyle = '#a855f7';
       ctx.strokeStyle = '#f0abfc';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(mx, mz, 3.6, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     });
 
-    // G2. Draw active quest objective marker (pulsing golden ring + arrow from player)
+    // G2. Draw active quest objective marker (pulsing golden ring)
     if (this.questTarget) {
-      const qx = clampToMap(center + this.questTarget.x * mapScale);
-      const qz = clampToMap(center + this.questTarget.z * mapScale);
+      const p = toMap(this.questTarget.x, this.questTarget.z);
       const pulse = 0.5 + (Math.sin(Date.now() / 220) * 0.5 + 0.5) * 0.5;
 
       ctx.save();
       ctx.strokeStyle = `rgba(255, 213, 79, ${pulse})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(qx, qz, 6, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = 'rgba(255, 213, 79, 0.85)';
       ctx.beginPath();
-      ctx.arc(qx, qz, 2.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // G. Draw Player indicator (Golden arrow pointing to face angle)
-    const playerX = clampToMap(center + this.playerPos.x * mapScale);
-    const playerZ = clampToMap(center + this.playerPos.z * mapScale);
+    // G. Draw Player indicator (arrow pointing where the character faces)
+    const playerPt = toMap(this.playerPos.x, this.playerPos.z);
 
     ctx.save();
-    ctx.translate(playerX, playerZ);
-    // Rotate indicator arrow based on character rotation.y
-    ctx.rotate(this.player.mesh.rotation.y + Math.PI); // offset arrow geometry orientation
+    ctx.translate(playerPt.x, playerPt.y);
+    // Map the world facing (rotation.y) into the camera-aligned minimap frame.
+    const r = this.player.mesh.rotation.y;
+    ctx.rotate(Math.atan2(Math.cos(r), Math.sin(r)));
 
     ctx.fillStyle = '#ffd54f'; // Rich golden player color
     ctx.strokeStyle = '#ff8f00';
