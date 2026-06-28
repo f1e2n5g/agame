@@ -561,6 +561,165 @@ export class PlazaBuilder {
     this.obstacles.push({ type: 'cylinder', x: 100, z: -44, radius: 1.0 });
   }
 
+  // Bright cozy village hub (Mossburrow). Drop-in replacement for buildWorld:
+  // populates the same obstacles / lights / npcMeshes / animatedMeshes arrays.
+  public buildVillage(scene: THREE.Scene, shadowsEnabled: boolean) {
+    this.obstacles = [];
+    this.lights = [];
+    this.animatedMeshes = [];
+    this.npcMeshes = [];
+
+    const grass = new THREE.MeshStandardMaterial({ color: 0x8fcf63, roughness: 1 });
+    const grassDark = new THREE.MeshStandardMaterial({ color: 0x6fb24a, roughness: 1 });
+    const path = new THREE.MeshStandardMaterial({ color: 0xd8c39a, roughness: 1 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xb07a43, roughness: 0.85 });
+    const wall = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.9 });
+    const stone = new THREE.MeshStandardMaterial({ color: 0xb8c2c9, roughness: 0.95 });
+    const water = new THREE.MeshStandardMaterial({ color: 0x6fc3e8, roughness: 0.3, metalness: 0.1 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 1 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x4f9d57, roughness: 1 });
+    const roofMats = [0xe06b5e, 0xe9a23b, 0x6fa3e0, 0x9b6fd0, 0x5fb98a].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 })
+    );
+
+    // 1. Big grass ground + a lighter grass center
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(42, 64), grass);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const inner = new THREE.Mesh(new THREE.CircleGeometry(16, 48), grassDark);
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.01;
+    inner.receiveShadow = true;
+    scene.add(inner);
+
+    // 2. Dirt cross-paths
+    [[0, 0], [Math.PI / 2, 0]].forEach(([rot]) => {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(4, 80), path);
+      p.rotation.x = -Math.PI / 2;
+      p.rotation.z = rot;
+      p.position.y = 0.02;
+      p.receiveShadow = true;
+      scene.add(p);
+    });
+
+    // 3. Central wishing well
+    const well = new THREE.Group();
+    const wellBase = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 1.2, 16), stone);
+    wellBase.position.y = 0.6;
+    wellBase.castShadow = shadowsEnabled;
+    well.add(wellBase);
+    const wellWater = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.2, 16), water);
+    wellWater.position.y = 1.05;
+    well.add(wellWater);
+    [-1, 1].forEach((s) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2, 8), wood);
+      post.position.set(s * 1.3, 1.8, 0);
+      well.add(post);
+    });
+    const wellRoof = new THREE.Mesh(new THREE.ConeGeometry(2, 1, 4), roofMats[0]);
+    wellRoof.position.y = 3.2;
+    wellRoof.rotation.y = Math.PI / 4;
+    wellRoof.castShadow = shadowsEnabled;
+    well.add(wellRoof);
+    scene.add(well);
+    this.obstacles.push({ type: 'cylinder', x: 0, z: 0, radius: 1.8 });
+
+    // 4. Helpers
+    const addTree = (x: number, z: number, s = 1) => {
+      const t = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.4 * s, 0.5 * s, 2.4 * s, 7), trunkMat);
+      trunk.position.y = 1.2 * s;
+      trunk.castShadow = shadowsEnabled;
+      t.add(trunk);
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(1.8 * s, 10, 8), leafMat);
+      crown.position.y = 3.2 * s;
+      crown.castShadow = shadowsEnabled;
+      t.add(crown);
+      t.position.set(x, 0, z);
+      scene.add(t);
+      this.obstacles.push({ type: 'cylinder', x, z, radius: 0.6 * s });
+    };
+
+    const addCottage = (x: number, z: number, roof: THREE.Material) => {
+      const c = new THREE.Group();
+      c.position.set(x, 0, z);
+      // door/windows face the camera (-X), like the farm cottage
+      c.rotation.y = -Math.PI / 2;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 4.5), wall);
+      body.position.y = 1.5;
+      body.castShadow = shadowsEnabled;
+      body.receiveShadow = true;
+      c.add(body);
+      const r = new THREE.Mesh(new THREE.ConeGeometry(4, 2.2, 4), roof);
+      r.position.y = 4.1;
+      r.rotation.y = Math.PI / 4;
+      r.castShadow = shadowsEnabled;
+      c.add(r);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.2), wood);
+      door.position.set(0, 0.95, 2.3);
+      c.add(door);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.2), water);
+      win.position.set(-1.6, 1.8, 2.3);
+      c.add(win);
+      const win2 = win.clone();
+      win2.position.x = 1.6;
+      c.add(win2);
+      scene.add(c);
+      this.obstacles.push({ type: 'box', x, z, width: 5, depth: 4.5 });
+    };
+
+    const addFlowers = (x: number, z: number) => {
+      const colors = [0xff6b9d, 0xffd166, 0xc08bff, 0xff8c5a];
+      for (let i = 0; i < 5; i++) {
+        const fl = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 6, 5),
+          new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.7 })
+        );
+        fl.position.set(x + (Math.random() - 0.5) * 1.6, 0.25, z + (Math.random() - 0.5) * 1.6);
+        scene.add(fl);
+      }
+    };
+
+    // 5. Cottages placed just behind each NPC spot (NPC stands in front, facing camera)
+    const npcSpots: [number, number][] = [[18, 0], [-18, 0], [0, -18], [0, 12], [-12, 25], [22, 22]];
+    const npcColors = [
+      { body: 0xef6c9c, trim: 0xffffff, accent: 0xffc1e3, hair: 0x4a1f2d },
+      { body: 0x4caf82, trim: 0xe8fff4, accent: 0x00e676, hair: 0x263238 },
+      { body: 0xef8c43, trim: 0xffe0b2, accent: 0xff8f00, hair: 0x3e2723 },
+      { body: 0x5b8def, trim: 0xfff3c4, accent: 0x1565c0, hair: 0xd7ccc8 },
+      { body: 0x9b7fe0, trim: 0xf3e8ff, accent: 0x7e57c2, hair: 0xe0e0e0 },
+      { body: 0x7a8a99, trim: 0xcfd8dc, accent: 0x546e7a, hair: 0x37474f },
+    ];
+    npcSpots.forEach(([nx, nz], i) => {
+      const len = Math.hypot(nx, nz) || 1;
+      const hx = nx + (nx / len) * 3.2;
+      const hz = nz + (nz / len) * 3.2;
+      addCottage(hx, hz, roofMats[i % roofMats.length]);
+      this.createNpcFigure(scene, nx, nz, 0, npcColors[i % npcColors.length]); // orientation fixed later
+    });
+
+    // 6. Scenery: ring of trees + flower patches
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.3;
+      addTree(Math.cos(a) * 36, Math.sin(a) * 36, 0.9 + Math.random() * 0.4);
+    }
+    addTree(-7, -7, 1.1);
+    addTree(8, 7, 1);
+    [[6, 4], [-6, 5], [5, -6], [-7, -4], [10, -2]].forEach(([fx, fz]) => addFlowers(fx, fz));
+
+    // 7. A couple of lamp posts (warm light for evening/night)
+    [[6, 6], [-6, -6]].forEach(([lx, lz]) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 3, 8), wood);
+      pole.position.set(lx, 1.5, lz);
+      scene.add(pole);
+      const lamp = new THREE.PointLight(0xffd9a0, 0, 14, 1.2);
+      lamp.position.set(lx, 3, lz);
+      scene.add(lamp);
+      this.lights.push(lamp);
+    });
+  }
+
   public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {
     this.obstacles = [];
     this.lights = [];

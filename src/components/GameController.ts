@@ -291,11 +291,9 @@ export class GameController {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // Build World & Player
+    // Build World & Player — cozy Mossburrow village (replaces the RO plaza)
     this.plazaBuilder = new PlazaBuilder();
-    this.plazaBuilder.buildWorld(this.scene, true);
-    if (this.plazaBuilder.buildForestWorld) this.plazaBuilder.buildForestWorld(this.scene, 0, -500);
-    this.plazaBuilder.buildSkyArchipelago(this.scene);
+    this.plazaBuilder.buildVillage(this.scene, true);
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
@@ -1348,10 +1346,7 @@ export class GameController {
     // Collect glowing field items
     this.checkCollectibles();
 
-    // Check Portal collision for teleport action!
-    this.checkPortalCollision(deltaTime);
-    this.checkSkyDocks(deltaTime);
-    this.checkSkyEasterEggs();
+    // (RO portal / sky-dock teleporters removed for the cozy village.)
 
     // Alert React UI on coordinate updates
     this.onPositionUpdate({ x: this.playerPos.x, z: this.playerPos.z });
@@ -1664,79 +1659,39 @@ export class GameController {
     const center = size / 2;
     const clampToMap = (value: number) => Math.max(8, Math.min(size - 8, value));
 
-    // A. Draw green lawn ground
-    ctx.fillStyle = '#1b5e20';
+    // A. Cozy grass ground + lighter centre
+    ctx.fillStyle = '#5aa64a';
     ctx.beginPath();
     ctx.arc(center, center, size / 2 - 2, 0, Math.PI * 2);
     ctx.fill();
-
-    // B. Draw Cobblestone light paved ring
-    ctx.fillStyle = '#455a64';
+    ctx.fillStyle = '#6fbb55';
     ctx.beginPath();
-    ctx.arc(center, center, size / 2.3, 0, Math.PI * 2);
+    ctx.arc(center, center, size / 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw grass circle center
-    ctx.fillStyle = '#2e7d32';
+    // B. Dirt cross-paths
+    ctx.fillStyle = 'rgba(216,195,154,0.85)';
+    ctx.fillRect(center - 2.2 * mapScale, 8, 4.4 * mapScale, size - 16);
+    ctx.fillRect(8, center - 2.2 * mapScale, size - 16, 4.4 * mapScale);
+
+    // C. Central wishing well
+    ctx.fillStyle = '#b8c2c9';
     ctx.beginPath();
-    ctx.arc(center, center, size / 2.7, 0, Math.PI * 2);
+    ctx.arc(center, center, 2.0 * mapScale, 0, Math.PI * 2);
     ctx.fill();
 
-    // C. Draw Central Fountain
-    ctx.fillStyle = '#00e5ff'; // light blue water
-    ctx.strokeStyle = '#90a4ae';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(center, center, 4.0 * mapScale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // D. Draw four stone Corner Towers
-    ctx.fillStyle = '#cfd8dc';
-    ctx.strokeStyle = '#37474f';
-    ctx.lineWidth = 1.5;
-    
-    const towerCoords = [
-      { x: -25, z: -25 },
-      { x: 25, z: -25 },
-      { x: -25, z: 25 },
-      { x: 25, z: 25 },
-    ];
-
-    towerCoords.forEach((tower) => {
-      const tx = center + tower.x * mapScale;
-      const tz = center + tower.z * mapScale;
-      ctx.beginPath();
-      ctx.arc(tx, tz, 2.7 * mapScale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    });
-
-    // E. Draw Market Stalls
+    // E. NPC dots
     this.npcs.forEach((npc) => {
       const nx = center + npc.x * mapScale;
       const nz = center + npc.z * mapScale;
-
-      ctx.fillStyle = npc.id === 'kafra' ? '#e91e63' : npc.id === 'alchemist' ? '#4caf50' : '#ff9800';
-      ctx.fillRect(nx - 4, nz - 4, 8, 8);
-
-      // Label NPC letters
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 8px Courier New';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(npc.name[0], nx, nz);
+      ctx.fillStyle = '#ef5b8c';
+      ctx.beginPath();
+      ctx.arc(nx, nz, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     });
-
-    // F. Draw Magic Portal
-    const px = center + 0 * mapScale;
-    const pz = center + 32 * mapScale;
-    ctx.fillStyle = 'rgba(0, 229, 255, 0.4)';
-    ctx.strokeStyle = '#00e5ff';
-    ctx.beginPath();
-    ctx.arc(px, pz, 2.5 * mapScale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
 
     // G. Draw Collectibles
     this.collectibles.forEach((item) => {
