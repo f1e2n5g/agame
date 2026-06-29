@@ -288,6 +288,27 @@ export default function App() {
       targetCount: 1,
       completed: false,
       rewardZeny: 250
+    },
+    // --- Side quests (appear after main story) ---
+    {
+      id: 'fishing_intro',
+      title: '支線：海邊初釣',
+      description: '前往東側海邊碼頭，在發光釣魚點成功釣起 3 條魚。',
+      target: '釣魚 ×3',
+      progress: 0,
+      targetCount: 3,
+      completed: false,
+      rewardZeny: 120
+    },
+    {
+      id: 'star_bell',
+      title: '隱藏：星鈴的願望',
+      description: '在雲端空島最北端，找到那顆會發光的星鈴（走到它旁邊）。',
+      target: '星鈴',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 500
     }
   ]);
 
@@ -516,6 +537,13 @@ export default function App() {
         if (q.id === 'slay_monsters' && monsterKills >= q.targetCount) triggered = true;
         if (q.id === 'gather_loot' && (loot.starHerb + loot.windShard + loot.charmFragment) >= q.targetCount) triggered = true;
         if (q.id === 'hunter_report' && activeNPC?.id === 'forest_hunter') triggered = true;
+        // Side quests
+        if (q.id === 'fishing_intro' && fishCount >= q.targetCount) triggered = true;
+        if (q.id === 'star_bell' && zone === 'sky') {
+          const bellX = 0, bellZ = -420 - 26; // SKY_ORIGIN.z - 26
+          const dist = Math.hypot(playerX - bellX, playerZ - bellZ);
+          if (dist < 4.0) triggered = true;
+        }
 
         if (triggered) {
           // Grant Reward and level up
@@ -546,7 +574,7 @@ export default function App() {
       // re-render (previously a new array was returned on every coordinate tick).
       return anyChange ? next : prevQuests;
     });
-  }, [coords.x, coords.z, activeNPC, harvestCount, petOn, zone, monsterKills, loot.starHerb, loot.windShard, loot.charmFragment]);
+  }, [coords.x, coords.z, activeNPC, harvestCount, petOn, zone, monsterKills, loot.starHerb, loot.windShard, loot.charmFragment, fishCount]);
 
   // Keep the world log pinned to the newest message so it is never hidden (#7)
   useEffect(() => {
@@ -1296,7 +1324,9 @@ export default function App() {
                 ? Math.min(monsterKills, q.targetCount)
                 : q.id === 'gather_loot'
                   ? Math.min(loot.starHerb + loot.windShard + loot.charmFragment, q.targetCount)
-                  : q.progress;
+                  : q.id === 'fishing_intro'
+                    ? Math.min(fishCount, q.targetCount)
+                    : q.progress;
 
               return (
                 <div key={q.id} className="rounded-lg border border-slate-700/45 bg-slate-950/34 p-2.5">

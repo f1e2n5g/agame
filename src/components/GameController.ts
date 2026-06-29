@@ -70,6 +70,13 @@ interface MonsterEntity {
   hitFlash: number;
 }
 
+interface FloatingCombatText {
+  sprite: THREE.Sprite;
+  life: number;
+  baseY: number;
+  driftX: number;
+}
+
 // Snapshot of all sky/light values for one time-of-day, used to tween between them
 interface EnvState {
   bg: THREE.Color;
@@ -162,7 +169,11 @@ export class GameController {
   private collectibles: (CollectibleItem & { mesh: THREE.Group; collected: boolean })[] = [];
   private discoveredEasterEggs = new Set<string>();
   private monsters: MonsterEntity[] = [];
-  private combatPower = { str: 1, dex: 1, luk: 1 };
+  private combatPower = { str: 1, agi: 1, dex: 1, luk: 1 };
+  private selectedMonsterId: string | null = null;
+  private targetMarker: THREE.Group | null = null;
+  private autoAttackCooldown = 0;
+  private floatingTexts: FloatingCombatText[] = [];
 
   // Quest guidance: a glowing beacon + minimap marker pointing at the current objective
   private activeQuestId: string | null = null;
@@ -527,7 +538,55 @@ export class GameController {
     });
   }
 
-  private createMonsterModel(color: number, accent: number) {
+  private makeCombatTextSprite(text: string, color: string) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 192;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    ctx.font = '900 40px "JetBrains Mono", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
+    ctx.strokeText(text, 96, 48);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 96, 48);
+    const texture = new THREE.CanvasTexture(canvas);
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(1.55, 0.78, 1);
+    return sprite;
+  }
+
+  private createTargetMarker() {
+    const group = new THREE.Group();
+    group.visible = false;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.82, 1.08, 40),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.035;
+    group.add(ring);
+
+    for (let i = 0; i < 4; i++) {
+      const notch = new THREE.Mesh(
+        new THREE.ConeGeometry(0.12, 0.28, 3),
+        new THREE.MeshBasicMaterial({ color: 0xfff7ad, transparent: true, opacity: 0.9, depthWrite: false })
+      );
+      const angle = (i / 4) * Math.PI * 2;
+      notch.position.set(Math.cos(angle) * 1.22, 0.07, Math.sin(angle) * 1.22);
+      notch.rotation.x = Math.PI / 2;
+      notch.rotation.z = -angle;
+      group.add(notch);
+    }
+
+    this.scene.add(group);
+    this.targetMarker = group;
+  }
+
+  private createMonsterModel(color: number, accent: number, variant: 'slime' | 'guard' | 'wisp' | 'sentinel') {
     const group = new THREE.Group();
 
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -544,15 +603,19 @@ export class GameController {
     });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.62, 18, 12), bodyMat);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.62, 20, 14), bodyMat);
     body.position.y = 0.62;
-    body.scale.set(1.0, 0.82, 0.92);
+    body.scale.set(
+      variant === 'sentinel' ? 1.05 : variant === 'wisp' ? 0.82 : 1.0,
+      variant === 'slime' ? 0.72 : variant === 'sentinel' ? 1.05 : 0.84,
+      variant === 'guard' ? 0.82 : 0.92
+    );
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
 
     const crest = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 5), accentMat);
-    crest.position.set(0, 1.23, 0.05);
+    crest.position.set(0, variant === 'sentinel' ? 1.42 : 1.23, 0.05);
     crest.rotation.x = -0.25;
     crest.castShadow = true;
     group.add(crest);
@@ -562,6 +625,35 @@ export class GameController {
       eye.position.set(x, 0.72, -0.54);
       group.add(eye);
     });
+
+    if (variant === 'guard' || variant === 'sentinel') {
+      [-0.55, 0.55].forEach((x) => {
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), accentMat);
+        crystal.position.set(x, 0.88, 0);
+        crystal.rotation.z = x > 0 ? -0.35 : 0.35;
+        crystal.castShadow = true;
+        group.add(crystal);
+      });
+    }
+
+    if (variant === 'wisp') {
+      for (let i = 0; i < 3; i++) {
+        const mote = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), accentMat);
+        const angle = (i / 3) * Math.PI * 2;
+        mote.position.set(Math.cos(angle) * 0.58, 0.96 + i * 0.08, Math.sin(angle) * 0.58);
+        group.add(mote);
+      }
+    }
+
+    if (variant === 'slime') {
+      [-0.32, 0.32].forEach((x) => {
+        const foot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), bodyMat);
+        foot.position.set(x, 0.18, -0.1);
+        foot.scale.y = 0.42;
+        foot.castShadow = true;
+        group.add(foot);
+      });
+    }
 
     const aura = new THREE.Mesh(
       new THREE.TorusGeometry(0.68, 0.025, 6, 30),
@@ -596,17 +688,17 @@ export class GameController {
 
   private createMonsters() {
     const defs = [
-      { id: 'star-slime', name: '星露史萊姆', level: 1, hp: 48, exp: 32, zeny: 34, lootKey: 'starHerb' as const, lootName: '星露草', x: -18, z: 18, color: 0x7dd3fc, accent: 0xfef08a, speed: 1.55 },
-      { id: 'wind-sprite', name: '風晶守衛', level: 2, hp: 72, exp: 48, zeny: 48, lootKey: 'windShard' as const, lootName: '風晶碎片', x: 19, z: -17, color: 0x86efac, accent: 0x67e8f9, speed: 1.85 },
-      { id: 'charm-wisp', name: '護符幽光', level: 3, hp: 92, exp: 66, zeny: 64, lootKey: 'charmFragment' as const, lootName: '護符碎片', x: -23, z: -16, color: 0xc4b5fd, accent: 0xf9a8d4, speed: 1.35 },
-      { id: 'sky-sentinel', name: '空島哨兵', level: 4, hp: 120, exp: 92, zeny: 82, lootKey: 'windShard' as const, lootName: '高純度風晶', x: 24, z: 21, color: 0xfde68a, accent: 0x38bdf8, speed: 1.5 },
+      { id: 'star-slime', name: '星露史萊姆', variant: 'slime' as const, level: 1, hp: 48, exp: 32, zeny: 34, lootKey: 'starHerb' as const, lootName: '星露草', x: -18, z: 18, color: 0x7dd3fc, accent: 0xfef08a, speed: 1.55 },
+      { id: 'wind-sprite', name: '風晶守衛', variant: 'guard' as const, level: 2, hp: 72, exp: 48, zeny: 48, lootKey: 'windShard' as const, lootName: '風晶碎片', x: 19, z: -17, color: 0x86efac, accent: 0x67e8f9, speed: 1.85 },
+      { id: 'charm-wisp', name: '護符幽光', variant: 'wisp' as const, level: 3, hp: 92, exp: 66, zeny: 64, lootKey: 'charmFragment' as const, lootName: '護符碎片', x: -23, z: -16, color: 0xc4b5fd, accent: 0xf9a8d4, speed: 1.35 },
+      { id: 'sky-sentinel', name: '空島哨兵', variant: 'sentinel' as const, level: 4, hp: 120, exp: 92, zeny: 82, lootKey: 'windShard' as const, lootName: '高純度風晶', x: 24, z: 21, color: 0xfde68a, accent: 0x38bdf8, speed: 1.5 },
     ];
 
     defs.forEach((def) => {
       // Monsters live in the west forest zone, not the cozy village.
       const wx = FOREST_ORIGIN.x + def.x;
       const wz = FOREST_ORIGIN.z + def.z;
-      const mesh = this.createMonsterModel(def.color, def.accent);
+      const mesh = this.createMonsterModel(def.color, def.accent, def.variant);
       mesh.position.set(wx, 0, wz);
       this.scene.add(mesh);
 
@@ -640,6 +732,8 @@ export class GameController {
         hitFlash: 0,
       });
     });
+
+    this.createTargetMarker();
   }
 
   // A tall translucent light pillar that marks the current quest objective
@@ -694,6 +788,10 @@ export class GameController {
       target = this.nearestMonster();
     } else if (id === 'hunter_report') {
       target = this.npcCoord('forest_hunter');
+    } else if (id === 'fishing_intro') {
+      target = { x: 38, z: 0 }; // east signpost toward the dock
+    } else if (id === 'star_bell') {
+      target = { x: 0, z: -38 }; // north signpost toward the sky island
     }
     // (first_harvest / get_pet are UI actions — no in-world beacon.)
 
@@ -745,9 +843,10 @@ export class GameController {
     return best;
   }
 
-  public setCombatStats(stats: { STR: number; DEX: number; LUK: number }) {
+  public setCombatStats(stats: { STR: number; AGI?: number; DEX: number; LUK: number }) {
     this.combatPower = {
       str: Math.max(1, stats.STR || 1),
+      agi: Math.max(1, stats.AGI || 1),
       dex: Math.max(1, stats.DEX || 1),
       luk: Math.max(1, stats.LUK || 1),
     };
@@ -1522,6 +1621,7 @@ export class GameController {
     });
     if (!monster) return false;
 
+    this.selectMonster(monster.id);
     const dist = Math.hypot(monster.mesh.position.x - this.playerPos.x, monster.mesh.position.z - this.playerPos.z);
     if (dist <= 2.35) {
       this.clearMoveTarget();
@@ -1533,6 +1633,24 @@ export class GameController {
       this.setMoveTarget(monster.mesh.position.x + (dx / len) * 1.25, monster.mesh.position.z + (dz / len) * 1.25);
     }
     return true;
+  }
+
+  private selectMonster(id: string | null) {
+    this.selectedMonsterId = id;
+    if (!this.targetMarker) return;
+    this.targetMarker.visible = !!id;
+  }
+
+  private selectedMonster(): MonsterEntity | null {
+    if (!this.selectedMonsterId) return null;
+    return this.monsters.find((monster) => monster.id === this.selectedMonsterId && monster.alive) ?? null;
+  }
+
+  private faceMonster(monster: MonsterEntity) {
+    const dx = monster.mesh.position.x - this.playerPos.x;
+    const dz = monster.mesh.position.z - this.playerPos.z;
+    this.playerFacingAngle = Math.atan2(dx, dz);
+    this.player.mesh.rotation.y = this.playerFacingAngle;
   }
 
   private setMoveTarget(x: number, z: number) {
@@ -1562,6 +1680,7 @@ export class GameController {
 
   private triggerSwordSwing() {
     if (!this.player.isAttacking) {
+      this.clearMoveTarget();
       this.player.triggerAttack();
       gameAudio.playSlash();
       const hit = this.hitNearestMonster();
@@ -1584,39 +1703,49 @@ export class GameController {
     if (this.inHome) return null;
 
     const facing = new THREE.Vector3(Math.sin(this.player.mesh.rotation.y), 0, Math.cos(this.player.mesh.rotation.y));
-    let target: MonsterEntity | null = null;
+    let target: MonsterEntity | null = this.selectedMonster();
     let bestScore = Infinity;
 
-    this.monsters.forEach((monster) => {
-      if (!monster.alive) return;
-      const dx = monster.mesh.position.x - this.playerPos.x;
-      const dz = monster.mesh.position.z - this.playerPos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 2.45) return;
+    if (target) {
+      const dist = Math.hypot(target.mesh.position.x - this.playerPos.x, target.mesh.position.z - this.playerPos.z);
+      if (dist > 2.65) target = null;
+    }
 
-      const dir = new THREE.Vector3(dx / (dist || 1), 0, dz / (dist || 1));
-      const dot = facing.dot(dir);
-      if (dist > 1.45 && dot < -0.15) return;
+    if (!target) {
+      this.monsters.forEach((monster) => {
+        if (!monster.alive) return;
+        const dx = monster.mesh.position.x - this.playerPos.x;
+        const dz = monster.mesh.position.z - this.playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 2.45) return;
 
-      const score = dist - dot * 0.7;
-      if (score < bestScore) {
-        bestScore = score;
-        target = monster;
-      }
-    });
+        const dir = new THREE.Vector3(dx / (dist || 1), 0, dz / (dist || 1));
+        const dot = facing.dot(dir);
+        if (dist > 1.45 && dot < -0.15) return;
+
+        const score = dist - dot * 0.7;
+        if (score < bestScore) {
+          bestScore = score;
+          target = monster;
+        }
+      });
+    }
 
     if (!target) return null;
+    this.selectMonster(target.id);
+    this.faceMonster(target);
 
     const crit = Math.random() < Math.min(0.32, 0.08 + this.combatPower.dex * 0.018 + this.combatPower.luk * 0.01);
     const damage = Math.round(18 + this.combatPower.str * 5 + Math.random() * 10) * (crit ? 2 : 1);
-    this.damageMonster(target, damage);
+    this.damageMonster(target, damage, crit);
     return `${crit ? '會心一擊！' : '命中！'}對 ${target.name} 造成 ${damage} 傷害。`;
   }
 
-  private damageMonster(monster: MonsterEntity, damage: number) {
+  private damageMonster(monster: MonsterEntity, damage: number, crit = false) {
     monster.hp = Math.max(0, monster.hp - damage);
     monster.hitFlash = 0.18;
     this.updateMonsterHp(monster);
+    this.spawnCombatText(monster.mesh.position.x, monster.mesh.position.z, crit ? `${damage}!` : String(damage), crit ? '#fde047' : '#f8fafc');
 
     const body = monster.mesh.children[0] as THREE.Mesh | undefined;
     const mat = body?.material as THREE.MeshStandardMaterial | undefined;
@@ -1640,6 +1769,7 @@ export class GameController {
     monster.alive = false;
     monster.mesh.visible = false;
     monster.nameplate.visible = false;
+    if (this.selectedMonsterId === monster.id) this.selectMonster(null);
     monster.respawnAt = this.clock.getElapsedTime() + 10 + monster.level * 1.5;
 
     const luckBonus = Math.floor(this.combatPower.luk * 1.5);
@@ -1677,6 +1807,18 @@ export class GameController {
     this.scene.add(sparkle);
   }
 
+  private spawnCombatText(x: number, z: number, text: string, color: string) {
+    const sprite = this.makeCombatTextSprite(text, color);
+    sprite.position.set(x + (Math.random() - 0.5) * 0.25, 1.85, z);
+    this.scene.add(sprite);
+    this.floatingTexts.push({
+      sprite,
+      life: 0.85,
+      baseY: 1.85,
+      driftX: (Math.random() - 0.5) * 0.35,
+    });
+  }
+
   private updateMonsterHp(monster: MonsterEntity) {
     const pct = Math.max(0, monster.hp / monster.maxHp);
     monster.hpFill.scale.x = pct;
@@ -1696,7 +1838,31 @@ export class GameController {
   }
 
   private updateMonsters(deltaTime: number, time: number) {
-    if (this.inHome) return;
+    if (this.inHome) {
+      this.targetMarker && (this.targetMarker.visible = false);
+      return;
+    }
+
+    this.autoAttackCooldown = Math.max(0, this.autoAttackCooldown - deltaTime);
+    const selected = this.selectedMonster();
+    if (selected) {
+      this.faceMonster(selected);
+      if (this.targetMarker) {
+        this.targetMarker.visible = true;
+        this.targetMarker.position.set(selected.mesh.position.x, 0, selected.mesh.position.z);
+        const pulse = 1 + Math.sin(time * 5) * 0.06;
+        this.targetMarker.scale.set(pulse, pulse, pulse);
+        this.targetMarker.rotation.y += deltaTime * 1.6;
+      }
+      const dist = Math.hypot(selected.mesh.position.x - this.playerPos.x, selected.mesh.position.z - this.playerPos.z);
+      if (dist < 2.15 && this.autoAttackCooldown <= 0 && !this.player.isAttacking) {
+        this.autoAttackCooldown = 0.82;
+        this.clearMoveTarget();
+        this.triggerSwordSwing();
+      }
+    } else if (this.targetMarker) {
+      this.targetMarker.visible = false;
+    }
 
     this.monsters.forEach((monster, index) => {
       if (!monster.alive) {
@@ -1774,6 +1940,23 @@ export class GameController {
       const mesh = child as THREE.Mesh;
       mesh.geometry?.dispose();
       (mesh.material as THREE.Material)?.dispose();
+    });
+
+    const deadTexts: FloatingCombatText[] = [];
+    this.floatingTexts.forEach((item) => {
+      item.life -= deltaTime;
+      item.sprite.position.y += deltaTime * 1.1;
+      item.sprite.position.x += item.driftX * deltaTime;
+      const mat = item.sprite.material as THREE.SpriteMaterial;
+      mat.opacity = Math.max(0, item.life / 0.85);
+      if (item.life <= 0) deadTexts.push(item);
+    });
+    deadTexts.forEach((item) => {
+      this.scene.remove(item.sprite);
+      const mat = item.sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      this.floatingTexts = this.floatingTexts.filter((entry) => entry !== item);
     });
   }
 
@@ -1855,7 +2038,7 @@ export class GameController {
     }
 
     const hasInput = moveDir.lengthSq() > 0.1;
-    const moveSpeed = 7.6;
+    const moveSpeed = 7.2 + Math.min(1.2, this.combatPower.agi * 0.08);
 
     if (hasInput) {
       let targetVelX: number;
@@ -1874,13 +2057,13 @@ export class GameController {
       }
 
       // Smooth acceleration + face the movement direction.
-      this.playerVel.x += (targetVelX - this.playerVel.x) * 12 * deltaTime;
-      this.playerVel.z += (targetVelZ - this.playerVel.z) * 12 * deltaTime;
+      this.playerVel.x += (targetVelX - this.playerVel.x) * 14 * deltaTime;
+      this.playerVel.z += (targetVelZ - this.playerVel.z) * 14 * deltaTime;
       this.playerFacingAngle = Math.atan2(this.playerVel.x, this.playerVel.z);
     } else {
       // Rapid slide/deceleration
-      this.playerVel.x += (0 - this.playerVel.x) * 10 * deltaTime;
-      this.playerVel.z += (0 - this.playerVel.z) * 10 * deltaTime;
+      this.playerVel.x += (0 - this.playerVel.x) * 12 * deltaTime;
+      this.playerVel.z += (0 - this.playerVel.z) * 12 * deltaTime;
     }
 
     // 2. Vertical Gravity and jump logic
@@ -2199,7 +2382,9 @@ export class GameController {
     ).multiplyScalar(this.cameraDistance);
 
     // Look at player chest height (Y: 1.0)
-    const lookAtPos = this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0));
+    const lead = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z).multiplyScalar(0.16);
+    if (lead.length() > 1.15) lead.setLength(1.15);
+    const lookAtPos = this.playerPos.clone().add(lead).add(new THREE.Vector3(0, 1.05, 0));
     
     // Set camera position
     this.camera.position.copy(lookAtPos).add(offset);
