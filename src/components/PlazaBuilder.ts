@@ -644,8 +644,8 @@ export class PlazaBuilder {
     const addCottage = (x: number, z: number, roof: THREE.Material) => {
       const c = new THREE.Group();
       c.position.set(x, 0, z);
-      // door/windows face the camera (-X), like the farm cottage
-      c.rotation.y = -Math.PI / 2;
+      // door/windows face the camera (toward -Z / south)
+      c.rotation.y = 0;
       const body = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 4.5), wall);
       body.position.y = 1.5;
       body.castShadow = shadowsEnabled;
@@ -726,7 +726,7 @@ export class PlazaBuilder {
     scene.add(wpost);
     const wboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), signWood);
     wboard.position.set(-38, 1.95, 0);
-    wboard.rotation.y = -Math.PI / 2;
+    wboard.rotation.y = 0;
     scene.add(wboard);
   }
 
@@ -799,7 +799,7 @@ export class PlazaBuilder {
     scene.add(post);
     const board = new THREE.Mesh(new THREE.BoxGeometry(2, 0.8, 0.12), wood);
     board.position.set(ox + 38, 1.9, oz);
-    board.rotation.y = -Math.PI / 2; // face the camera
+    board.rotation.y = 0; // face the camera
     scene.add(board);
 
     // Hunter NPC near the entrance

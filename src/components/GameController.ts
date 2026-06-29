@@ -101,9 +101,9 @@ export class GameController {
   // style). The camera no longer free-rotates with the pointer, which removes the
   // "jumpy camera" problem on touch. These stay constant; only position follows.
   private cameraDistance = 8.0;
-  private cameraTheta = -Math.PI / 2; // horizontal angle (fixed)
-  private cameraPhi = 0.58;           // vertical angle (fixed; lower = more oblique, character clearly visible)
-  private targetCameraTheta = -Math.PI / 2;
+  private cameraTheta = 0; // camera north of player looking south; gives +X=east(right), -X=west(left)
+  private cameraPhi = 0.58; // vertical angle (fixed; lower = more oblique, character clearly visible)
+  private targetCameraTheta = 0;
   private targetCameraPhi = 0.58;
   private minPhi = 0.05;
   private maxPhi = Math.PI / 2 - 0.05;
@@ -855,6 +855,12 @@ export class GameController {
       if (Math.hypot(this.playerPos.x - c.x, this.playerPos.z - c.z) < 6.0) return c;
     }
     return null;
+  }
+
+  private zoneOrigin(): { x: number; z: number } {
+    if (this.currentZone === 'forest') return { x: FOREST_ORIGIN.x, z: FOREST_ORIGIN.z };
+    if (this.currentZone === 'home') return { x: FARM_ORIGIN.x, z: FARM_ORIGIN.z };
+    return { x: 0, z: 0 };
   }
 
   // Keep the player within the current zone's circular bounds.
@@ -2152,37 +2158,61 @@ export class GameController {
     const center = size / 2;
     const clampToMap = (value: number) => Math.max(8, Math.min(size - 8, value));
 
-    // Align the minimap to the fixed camera so it matches what the player sees:
-    // forward (world +X) points UP, world +Z points RIGHT. (Previously world X/Z
-    // mapped straight to canvas X/Y, which is why the cursor moved the wrong way.)
+    // The minimap is centred on the CURRENT zone's origin and aligned to the
+    // camera (north +Z up, east +X right), so it changes as you change zones.
+    const origin = this.zoneOrigin();
     const toMap = (wx: number, wz: number) => ({
-      x: clampToMap(center + wz * mapScale),
-      y: clampToMap(center - wx * mapScale),
+      x: clampToMap(center + (wx - origin.x) * mapScale),
+      y: clampToMap(center + (wz - origin.z) * mapScale),
     });
+    // Whether a world point belongs to the current zone (to skip off-map markers).
+    const inZone = (wx: number, wz: number) => Math.hypot(wx - origin.x, wz - origin.z) < 48;
 
-    // A. Cozy grass ground + lighter centre
-    ctx.fillStyle = '#5aa64a';
+    // A. Zone-tinted ground
+    const isForest = this.currentZone === 'forest';
+    const isHome = this.currentZone === 'home';
+    ctx.fillStyle = isForest ? '#3f6630' : isHome ? '#7bbd54' : '#5aa64a';
     ctx.beginPath();
     ctx.arc(center, center, size / 2 - 2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#6fbb55';
+    ctx.fillStyle = isForest ? '#33522a' : isHome ? '#8ccc63' : '#6fbb55';
     ctx.beginPath();
     ctx.arc(center, center, size / 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // B. Dirt cross-paths
-    ctx.fillStyle = 'rgba(216,195,154,0.85)';
-    ctx.fillRect(center - 2.2 * mapScale, 8, 4.4 * mapScale, size - 16);
-    ctx.fillRect(8, center - 2.2 * mapScale, size - 16, 4.4 * mapScale);
+    if (this.currentZone === 'village') {
+      // Dirt cross-paths + central well (village only)
+      ctx.fillStyle = 'rgba(216,195,154,0.85)';
+      ctx.fillRect(center - 2.2 * mapScale, 8, 4.4 * mapScale, size - 16);
+      ctx.fillRect(8, center - 2.2 * mapScale, size - 16, 4.4 * mapScale);
+      ctx.fillStyle = '#b8c2c9';
+      ctx.beginPath();
+      ctx.arc(center, center, 2.0 * mapScale, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isForest) {
+      // Campfire dot at the forest centre
+      ctx.fillStyle = '#ff8c42';
+      ctx.beginPath();
+      ctx.arc(center, center, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // C. Central wishing well
-    ctx.fillStyle = '#b8c2c9';
-    ctx.beginPath();
-    ctx.arc(center, center, 2.0 * mapScale, 0, Math.PI * 2);
-    ctx.fill();
+    // Connection points (zone exits) as cyan signposts
+    this.connections.forEach((c) => {
+      if (!inZone(c.x, c.z)) return;
+      const p = toMap(c.x, c.z);
+      ctx.fillStyle = '#22d3ee';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
 
-    // E. NPC dots
+    // E. NPC dots (current zone only)
     this.npcs.forEach((npc) => {
+      if (!inZone(npc.x, npc.z)) return;
       const p = toMap(npc.x, npc.z);
       ctx.fillStyle = '#ef5b8c';
       ctx.beginPath();
@@ -2193,9 +2223,9 @@ export class GameController {
       ctx.stroke();
     });
 
-    // G. Draw Collectibles
+    // G. Collectibles (current zone only)
     this.collectibles.forEach((item) => {
-      if (item.collected) return;
+      if (item.collected || !inZone(item.x, item.z)) return;
       const p = toMap(item.x, item.z);
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -2205,9 +2235,9 @@ export class GameController {
       ctx.restore();
     });
 
-    // G1. Draw active monsters
+    // G1. Monsters (current zone only)
     this.monsters.forEach((monster) => {
-      if (!monster.alive) return;
+      if (!monster.alive || !inZone(monster.mesh.position.x, monster.mesh.position.z)) return;
       const p = toMap(monster.mesh.position.x, monster.mesh.position.z);
       ctx.fillStyle = '#a855f7';
       ctx.strokeStyle = '#f0abfc';
@@ -2241,9 +2271,8 @@ export class GameController {
 
     ctx.save();
     ctx.translate(playerPt.x, playerPt.y);
-    // Map the world facing (rotation.y) into the camera-aligned minimap frame.
-    const r = this.player.mesh.rotation.y;
-    ctx.rotate(Math.atan2(Math.cos(r), Math.sin(r)));
+    // Heading in the camera-aligned minimap frame (camera looks -Z).
+    ctx.rotate(Math.PI - this.player.mesh.rotation.y);
 
     ctx.fillStyle = '#ffd54f'; // Rich golden player color
     ctx.strokeStyle = '#ff8f00';
