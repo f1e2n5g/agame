@@ -742,6 +742,14 @@ export class PlazaBuilder {
     );
     lift.position.set(0, 0.15, -38);
     scene.add(lift);
+
+    // East-edge signpost -> the seaside dock
+    const epost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), signWood);
+    epost.position.set(38, 1, 0);
+    scene.add(epost);
+    const eboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), signWood);
+    eboard.position.set(38, 1.95, 0);
+    scene.add(eboard);
   }
 
   // West "monster forest" zone, built at a far origin so fog separates it from
@@ -889,6 +897,94 @@ export class PlazaBuilder {
 
     // Cloud keeper NPC
     this.createNpcFigure(scene, ox + 6, oz + 6, 0, { body: 0xbfd9ff, trim: 0xffffff, accent: 0x7cc4ff, hair: 0xe8f3ff });
+  }
+
+  // East "seaside dock" zone: sandy beach + wooden pier + 3 fishing spots + waves
+  // + a fisherman NPC. Returns the fishing-spot world positions.
+  public buildDockZone(scene: THREE.Scene, ox: number, oz: number, shadowsEnabled: boolean): THREE.Vector3[] {
+    const sand = new THREE.MeshStandardMaterial({ color: 0xe8d5a3, roughness: 1 });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x4fc3e8, roughness: 0.3, metalness: 0.15 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xa67a4a, roughness: 0.85 });
+
+    // Sandy ground (half-circle beach)
+    const beach = new THREE.Mesh(new THREE.CircleGeometry(36, 48), sand);
+    beach.rotation.x = -Math.PI / 2;
+    beach.position.set(ox, 0, oz);
+    beach.receiveShadow = true;
+    scene.add(beach);
+
+    // Ocean plane beyond the beach (east side)
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), waterMat);
+    ocean.rotation.x = -Math.PI / 2;
+    ocean.position.set(ox + 60, -0.15, oz);
+    scene.add(ocean);
+
+    // Wooden pier stretching into the water
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.3, 24), wood);
+    pier.position.set(ox + 10, 0.2, oz);
+    pier.castShadow = shadowsEnabled;
+    pier.receiveShadow = true;
+    scene.add(pier);
+    // No collision on the pier — the player walks ON it to reach the fishing spots.
+
+    // Pier posts
+    for (let i = -10; i <= 10; i += 5) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 1.5, 8), wood);
+      post.position.set(ox + 10 - 1.5, -0.3, oz + i);
+      scene.add(post);
+      const post2 = post.clone();
+      post2.position.x = ox + 10 + 1.5;
+      scene.add(post2);
+    }
+
+    // 3 fishing spots (glowing circles at the pier edges)
+    const fishSpots: THREE.Vector3[] = [];
+    [-8, 0, 8].forEach((fz) => {
+      const x = ox + 11; // at the pier edge, walkable
+      const z = oz + fz;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.6, 0.08, 6, 24),
+        new THREE.MeshStandardMaterial({ color: 0x6dd5f8, emissive: 0x38bdf8, emissiveIntensity: 0.6, roughness: 0.3, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.1, z);
+      scene.add(ring);
+      fishSpots.push(new THREE.Vector3(x, 0, z));
+    });
+
+    // Return signpost on the west edge -> back to the village
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), wood);
+    signPost.position.set(ox - 38, 1, oz);
+    scene.add(signPost);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), wood);
+    signBoard.position.set(ox - 38, 1.95, oz);
+    scene.add(signBoard);
+
+    // Dock fisherman NPC
+    this.createNpcFigure(scene, ox - 20, oz + 8, 0, { body: 0x3a8a9a, trim: 0xe8d5a3, accent: 0x55b5c5, hair: 0xb0b0b0 });
+
+    // Beachside decorations
+    [[-16, -12], [-8, 14], [4, -18], [-20, 8]].forEach(([bx, bz]) => {
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 5), new THREE.MeshStandardMaterial({ color: 0xffc1a8, roughness: 0.7 }));
+      shell.position.set(ox + bx, 0.12, oz + bz);
+      scene.add(shell);
+    });
+
+    // Lighthouse near the pier
+    const lhBase = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 5, 12), new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.9 }));
+    lhBase.position.set(ox + 4, 2.5, oz - 16);
+    lhBase.castShadow = shadowsEnabled;
+    scene.add(lhBase);
+    const lhTop = new THREE.Mesh(new THREE.ConeGeometry(1.6, 1.5, 12), new THREE.MeshStandardMaterial({ color: 0xe55039, roughness: 0.7 }));
+    lhTop.position.set(ox + 4, 5.8, oz - 16);
+    scene.add(lhTop);
+    const lhLight = new THREE.PointLight(0xffd54f, 1.2, 18, 1.2);
+    lhLight.position.set(ox + 4, 6.5, oz - 16);
+    scene.add(lhLight);
+    this.lights.push(lhLight);
+    this.obstacles.push({ type: 'cylinder', x: ox + 4, z: oz - 16, radius: 1.6 });
+
+    return fishSpots;
   }
 
   public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {

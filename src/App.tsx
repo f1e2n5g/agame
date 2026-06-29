@@ -302,7 +302,8 @@ export default function App() {
 
   // --- Farm / Mossburrow ---
   const [inHome, setInHome] = useState(false);
-  const [zone, setZone] = useState<'village' | 'home' | 'forest' | 'sky'>('village');
+  const [zone, setZone] = useState<'village' | 'home' | 'forest' | 'sky' | 'dock'>('village');
+  const [fishCount, setFishCount] = useState(0);
   const [plotPrompt, setPlotPrompt] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<Record<string, number>>({ turnip: 3, carrot: 2 });
   const [produce, setProduce] = useState<Record<string, number>>({});
@@ -410,6 +411,16 @@ export default function App() {
       onPlotInteract: (i, v) => plotInteractRef.current(i, v),
       onPromptChange: (t) => setPlotPrompt(t),
       onSceneChange: (s) => { setZone(s); setInHome(s === 'home'); },
+    });
+
+    game.setFishingCallbacks({
+      onCatch: (fishName, value, exp) => {
+        setZeny((z) => z + value);
+        setFarmExp((e) => e + exp);
+        setFishCount((n) => n + 1);
+        triggerToast(`🐟 釣到 ${fishName}！（+${value} 橡實）`);
+        appendSystemMessage(`你釣上了一條 ${fishName}，賣了 ${value} 橡實。`);
+      },
     });
 
     // Load persisted profile (D1 via /api/save, localStorage fallback).

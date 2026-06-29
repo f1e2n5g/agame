@@ -11,8 +11,10 @@ import { FarmBuilder, FarmScene, FARM_ORIGIN } from './FarmBuilder';
 // between zones is just a teleport). West forest = -X, north sky island = -Z.
 const FOREST_ORIGIN = new THREE.Vector3(-400, 0, 0);
 const SKY_ORIGIN = new THREE.Vector3(0, 0, -420);
+const DOCK_ORIGIN = new THREE.Vector3(420, 0, 0); // east seaside dock (fishing)
 import { FarmSystem, PlotState, PlotView } from '../game/FarmSystem';
 import { CROPS, CropDef } from '../game/crops';
+import { pickFish } from '../game/fish';
 
 // A networked remote player rendered with the same GameCharacter rig.
 interface RemoteAvatar {
@@ -184,21 +186,31 @@ export class GameController {
   private lastPrompt: string | null = null;
 
   // --- Multi-zone world (village hub <-> home farm <-> west monster forest) ---
-  private currentZone: 'village' | 'home' | 'forest' | 'sky' = 'village';
+  private currentZone: 'village' | 'home' | 'forest' | 'sky' | 'dock' = 'village';
   private forestSpawn = new THREE.Vector3(FOREST_ORIGIN.x + 30, 0, FOREST_ORIGIN.z);
   private skySpawn = new THREE.Vector3(SKY_ORIGIN.x, 0, SKY_ORIGIN.z + 30);
+  private dockSpawn = new THREE.Vector3(DOCK_ORIGIN.x - 30, 0, DOCK_ORIGIN.z);
   // Edge signposts that travel between zones (world-space, range-based).
-  private connections: { x: number; z: number; target: 'village' | 'forest' | 'sky'; label: string }[] = [
+  private connections: { x: number; z: number; target: 'village' | 'forest' | 'sky' | 'dock'; label: string }[] = [
     { x: -38, z: 0, target: 'forest', label: '怪物森林' },
     { x: FOREST_ORIGIN.x + 38, z: FOREST_ORIGIN.z, target: 'village', label: '暖暖鼴谷' },
     { x: 0, z: -38, target: 'sky', label: '雲端空島' },
     { x: SKY_ORIGIN.x, z: SKY_ORIGIN.z + 38, target: 'village', label: '暖暖鼴谷' },
+    { x: 38, z: 0, target: 'dock', label: '海邊碼頭' },
+    { x: DOCK_ORIGIN.x - 38, z: DOCK_ORIGIN.z, target: 'village', label: '暖暖鼴谷' },
   ];
+
+  // Fishing state
+  private fishingSpots: THREE.Vector3[] = [];
+  private isFishing = false;
+  private fishTimer = 0;
+  private onFishCatch: ((fishName: string, value: number, exp: number) => void) | null = null;
+  private onFishingState: ((state: 'idle' | 'casting' | 'waiting' | 'caught') => void) | null = null;
   private stalkMat = new THREE.MeshStandardMaterial({ color: 0x4f9d57, roughness: 1 });
   private cropFruitMats = new Map<number, THREE.MeshStandardMaterial>();
   private onPlotInteract: ((index: number, view: PlotView) => void) | null = null;
   private onPromptChange: ((text: string | null) => void) | null = null;
-  private onSceneChange: ((scene: 'home' | 'village' | 'forest' | 'sky') => void) | null = null;
+  private onSceneChange: ((scene: 'home' | 'village' | 'forest' | 'sky' | 'dock') => void) | null = null;
 
   // --- Multiplayer (presence + chat) ---
   private net: NetClient | null = null;
@@ -330,6 +342,21 @@ export class GameController {
       color: 'bg-sky-400',
       x: SKY_ORIGIN.x + 6,
       z: SKY_ORIGIN.z + 6
+    },
+    {
+      id: 'dock_fisher',
+      name: '老漁夫 阿海',
+      role: '碼頭漁師',
+      description: '在海邊碼頭教新手釣魚的老漁夫。',
+      dialogs: [
+        '嘿，新面孔！想學釣魚嗎？走到碼頭邊的發光釣魚點，按 E 就能拋竿。',
+        '耐心等魚上鉤，看到提示再按一次 E 就能拉起來。',
+        '彩虹魚可遇不可求，一條能值 90 橡實呢。',
+        '累了就在碼頭坐坐，聽聽海浪聲也不錯。'
+      ],
+      color: 'bg-cyan-600',
+      x: DOCK_ORIGIN.x - 20,
+      z: DOCK_ORIGIN.z + 8
     }
   ];
 
@@ -387,6 +414,7 @@ export class GameController {
     this.plazaBuilder.buildVillage(this.scene, true);
     this.plazaBuilder.buildForest(this.scene, FOREST_ORIGIN.x, FOREST_ORIGIN.z, true); // west monster zone
     this.plazaBuilder.buildSkyZone(this.scene, SKY_ORIGIN.x, SKY_ORIGIN.z, true); // north sky-island zone
+    this.fishingSpots = this.plazaBuilder.buildDockZone(this.scene, DOCK_ORIGIN.x, DOCK_ORIGIN.z, true); // east dock zone
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
@@ -815,7 +843,7 @@ export class GameController {
   public setFarmCallbacks(cb: {
     onPlotInteract?: (index: number, view: PlotView) => void;
     onPromptChange?: (text: string | null) => void;
-    onSceneChange?: (scene: 'home' | 'village' | 'forest' | 'sky') => void;
+    onSceneChange?: (scene: 'home' | 'village' | 'forest' | 'sky' | 'dock') => void;
   }) {
     this.onPlotInteract = cb.onPlotInteract ?? null;
     this.onPromptChange = cb.onPromptChange ?? null;
@@ -824,7 +852,7 @@ export class GameController {
 
   // Travel between zones (village hub / home farm / west forest). Each zone is
   // built at a far origin, so this is just a teleport to the zone's spawn.
-  public travelTo(zone: 'village' | 'home' | 'forest' | 'sky') {
+  public travelTo(zone: 'village' | 'home' | 'forest' | 'sky' | 'dock') {
     if (zone === this.currentZone) return;
     if (this.currentZone === 'village') {
       this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
@@ -837,6 +865,7 @@ export class GameController {
     const spawn = zone === 'home' ? this.farmScene.spawn
       : zone === 'forest' ? this.forestSpawn
       : zone === 'sky' ? this.skySpawn
+      : zone === 'dock' ? this.dockSpawn
       : this.villageSpawn;
     this.playerPos.copy(spawn);
     this.playerVel.set(0, 0, 0);
@@ -852,7 +881,7 @@ export class GameController {
 
   private nearestConnection() {
     for (const c of this.connections) {
-      if (Math.hypot(this.playerPos.x - c.x, this.playerPos.z - c.z) < 6.0) return c;
+      if (Math.hypot(this.playerPos.x - c.x, this.playerPos.z - c.z) < 8.5) return c;
     }
     return null;
   }
@@ -860,6 +889,7 @@ export class GameController {
   private zoneOrigin(): { x: number; z: number } {
     if (this.currentZone === 'forest') return { x: FOREST_ORIGIN.x, z: FOREST_ORIGIN.z };
     if (this.currentZone === 'sky') return { x: SKY_ORIGIN.x, z: SKY_ORIGIN.z };
+    if (this.currentZone === 'dock') return { x: DOCK_ORIGIN.x, z: DOCK_ORIGIN.z };
     if (this.currentZone === 'home') return { x: FARM_ORIGIN.x, z: FARM_ORIGIN.z };
     return { x: 0, z: 0 };
   }
@@ -868,6 +898,7 @@ export class GameController {
   private clampToZone() {
     const origin = this.currentZone === 'forest' ? FOREST_ORIGIN
       : this.currentZone === 'sky' ? SKY_ORIGIN
+      : this.currentZone === 'dock' ? DOCK_ORIGIN
       : this.currentZone === 'home' ? FARM_ORIGIN
       : { x: 0, z: 0 };
     const maxR = this.currentZone === 'home' ? 27 : 41;
@@ -885,6 +916,11 @@ export class GameController {
     const conn = this.nearestConnection();
     if (conn) {
       this.travelTo(conn.target);
+      return;
+    }
+    if (this.currentZone === 'dock' && this.nearestFishingSpot() >= 0) {
+      if (this.isFishing) this.reelIn();
+      else this.startFishing();
       return;
     }
     if (this.inHome) {
@@ -996,6 +1032,8 @@ export class GameController {
     const conn = this.nearestConnection();
     if (conn) {
       prompt = `按 E 前往 ${conn.label}`;
+    } else if (this.currentZone === 'dock' && this.nearestFishingSpot() >= 0) {
+      prompt = this.isFishing ? (this.fishTimer <= 0 ? '🐟 魚上鉤了！按 E 拉起！' : '等待中…') : '按 E 拋竿釣魚';
     } else if (this.inHome) {
       const near = this.nearestPlotIndex();
       if (near >= 0) {
@@ -1013,6 +1051,63 @@ export class GameController {
     if (this.lastPrompt !== null) {
       this.lastPrompt = null;
       this.onPromptChange?.(null);
+    }
+  }
+
+  // ==========================================================================
+  // Fishing (east dock zone)
+  // ==========================================================================
+  public setFishingCallbacks(cb: {
+    onCatch?: (fishName: string, value: number, exp: number) => void;
+    onState?: (state: 'idle' | 'casting' | 'waiting' | 'caught') => void;
+  }) {
+    this.onFishCatch = cb.onCatch ?? null;
+    this.onFishingState = cb.onState ?? null;
+  }
+
+  public startFishing(): boolean {
+    if (this.isFishing || this.currentZone !== 'dock') return false;
+    const near = this.nearestFishingSpot();
+    if (near < 0) return false;
+    this.isFishing = true;
+    this.fishTimer = 2 + Math.random() * 3; // 2-5s wait
+    this.onFishingState?.('casting');
+    setTimeout(() => this.onFishingState?.('waiting'), 600);
+    return true;
+  }
+
+  public reelIn(): boolean {
+    if (!this.isFishing) return false;
+    if (this.fishTimer > 0) {
+      // reeled too early — fish got away
+      this.isFishing = false;
+      this.onFishingState?.('idle');
+      return false;
+    }
+    const fish = pickFish();
+    this.isFishing = false;
+    this.onFishingState?.('caught');
+    this.onFishCatch?.(fish.name, fish.value, fish.exp);
+    setTimeout(() => this.onFishingState?.('idle'), 1500);
+    gameAudio.playChime();
+    return true;
+  }
+
+  private nearestFishingSpot(): number {
+    let best = -1;
+    let bestDist = 3.0;
+    this.fishingSpots.forEach((pos, i) => {
+      const d = Math.hypot(this.playerPos.x - pos.x, this.playerPos.z - pos.z);
+      if (d < bestDist) { bestDist = d; best = i; }
+    });
+    return best;
+  }
+
+  private updateFishing(deltaTime: number) {
+    if (!this.isFishing || this.fishTimer <= 0) return;
+    this.fishTimer -= deltaTime;
+    if (this.fishTimer <= 0) {
+      this.onFishingState?.('caught'); // fish is biting! press E to reel in
     }
   }
 
@@ -2134,6 +2229,7 @@ export class GameController {
 
     // 2d. Farm crop growth visuals + interaction prompt while home
     if (this.inHome) this.updateFarm();
+    if (this.currentZone === 'dock') this.updateFishing(deltaTime);
     this.updateZonePrompt();
     this.updateMonsters(deltaTime, totalTime);
 
@@ -2172,11 +2268,12 @@ export class GameController {
     const isForest = this.currentZone === 'forest';
     const isHome = this.currentZone === 'home';
     const isSky = this.currentZone === 'sky';
-    ctx.fillStyle = isForest ? '#3f6630' : isHome ? '#7bbd54' : isSky ? '#bfe0ff' : '#5aa64a';
+    const isDock = this.currentZone === 'dock';
+    ctx.fillStyle = isForest ? '#3f6630' : isHome ? '#7bbd54' : isSky ? '#bfe0ff' : isDock ? '#d4bc8e' : '#5aa64a';
     ctx.beginPath();
     ctx.arc(center, center, size / 2 - 2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = isForest ? '#33522a' : isHome ? '#8ccc63' : isSky ? '#d6ecff' : '#6fbb55';
+    ctx.fillStyle = isForest ? '#33522a' : isHome ? '#8ccc63' : isSky ? '#d6ecff' : isDock ? '#7fb8d4' : '#6fbb55';
     ctx.beginPath();
     ctx.arc(center, center, size / 2.6, 0, Math.PI * 2);
     ctx.fill();
