@@ -302,7 +302,7 @@ export default function App() {
 
   // --- Farm / Mossburrow ---
   const [inHome, setInHome] = useState(false);
-  const [zone, setZone] = useState<'village' | 'home' | 'forest'>('village');
+  const [zone, setZone] = useState<'village' | 'home' | 'forest' | 'sky'>('village');
   const [plotPrompt, setPlotPrompt] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<Record<string, number>>({ turnip: 3, carrot: 2 });
   const [produce, setProduce] = useState<Record<string, number>>({});

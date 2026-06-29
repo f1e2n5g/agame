@@ -728,6 +728,20 @@ export class PlazaBuilder {
     wboard.position.set(-38, 1.95, 0);
     wboard.rotation.y = 0;
     scene.add(wboard);
+
+    // North-edge signpost -> the sky island (a little cloud lift)
+    const npost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), signWood);
+    npost.position.set(0, 1, -38);
+    scene.add(npost);
+    const nboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), signWood);
+    nboard.position.set(0, 1.95, -38);
+    scene.add(nboard);
+    const lift = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.4, 1.4, 0.3, 16),
+      new THREE.MeshStandardMaterial({ color: 0xbfe3ff, emissive: 0x88c0ff, emissiveIntensity: 0.4, roughness: 0.5 })
+    );
+    lift.position.set(0, 0.15, -38);
+    scene.add(lift);
   }
 
   // West "monster forest" zone, built at a far origin so fog separates it from
@@ -804,6 +818,77 @@ export class PlazaBuilder {
 
     // Hunter NPC near the entrance
     this.createNpcFigure(scene, ox + 28, oz + 4, 0, { body: 0x5b7a3a, trim: 0xd7c89a, accent: 0xc0894a, hair: 0x2e2420 });
+  }
+
+  // North "sky island" zone: a bright cloud-wreathed platform the player walks on
+  // (at y=0), surrounded by floating islets + a star-bell easter egg + a return
+  // signpost. Reached via the village's north signpost (proper zone travel).
+  public buildSkyZone(scene: THREE.Scene, ox: number, oz: number, shadowsEnabled: boolean) {
+    const deck = new THREE.MeshStandardMaterial({ color: 0xcfe8ff, roughness: 0.8 });
+    const deckEdge = new THREE.MeshStandardMaterial({ color: 0xa9d3f5, roughness: 0.9 });
+    const cloud = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    const grass = new THREE.MeshStandardMaterial({ color: 0x9be08a, roughness: 1 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xb07a43, roughness: 0.9 });
+
+    // Main walkable platform
+    const platform = new THREE.Mesh(new THREE.CylinderGeometry(34, 30, 1.2, 40), deck);
+    platform.position.set(ox, -0.6, oz);
+    platform.receiveShadow = true;
+    scene.add(platform);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(34, 0.6, 8, 48), deckEdge);
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(ox, 0.05, oz);
+    scene.add(rim);
+
+    // Cloud puffs ringing the platform (below the rim)
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2;
+      const r = 33 + Math.random() * 5;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(2 + Math.random() * 1.6, 8, 6), cloud);
+      puff.position.set(ox + Math.cos(a) * r, -1.4 - Math.random() * 1.5, oz + Math.sin(a) * r);
+      puff.scale.y = 0.6;
+      scene.add(puff);
+    }
+
+    // A few floating grassy islets
+    [[-16, -10, 4], [15, -12, 5], [12, 14, 4.5], [-14, 12, 3.5]].forEach(([ix, iz, s]) => {
+      const islet = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(s, s * 0.6, 1, 16), grass);
+      top.position.y = 0;
+      const bottom = new THREE.Mesh(new THREE.ConeGeometry(s * 0.6, s * 1.2, 12), deckEdge);
+      bottom.position.y = -s * 0.8;
+      islet.add(top);
+      islet.add(bottom);
+      const tree = new THREE.Mesh(new THREE.SphereGeometry(s * 0.5, 8, 6), new THREE.MeshStandardMaterial({ color: 0x6ab85f, roughness: 1 }));
+      tree.position.y = s * 0.6;
+      islet.add(tree);
+      islet.position.set(ox + ix, 4 + Math.random() * 3, oz + iz);
+      scene.add(islet);
+    });
+
+    // Star-bell easter egg (glowing, gently bobbing) at the far north edge
+    const bell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.1, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xffd54f, emissiveIntensity: 0.9, roughness: 0.3 })
+    );
+    bell.position.set(ox, 2.4, oz - 26);
+    scene.add(bell);
+    this.animatedMeshes.push({ mesh: bell, type: 'npc_orb', param: 0 });
+    const bellLight = new THREE.PointLight(0xffe08a, 1.6, 14, 1.4);
+    bellLight.position.set(ox, 3, oz - 26);
+    scene.add(bellLight);
+    this.lights.push(bellLight);
+
+    // Return signpost on the south edge -> back to the village
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2, 8), wood);
+    post.position.set(ox, 1, oz + 38);
+    scene.add(post);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.12), wood);
+    board.position.set(ox, 1.95, oz + 38);
+    scene.add(board);
+
+    // Cloud keeper NPC
+    this.createNpcFigure(scene, ox + 6, oz + 6, 0, { body: 0xbfd9ff, trim: 0xffffff, accent: 0x7cc4ff, hair: 0xe8f3ff });
   }
 
   public buildWorld(scene: THREE.Scene, shadowsEnabled: boolean) {

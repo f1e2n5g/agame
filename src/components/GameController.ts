@@ -7,9 +7,10 @@ import { NetClient, NetPlayer, NetStateUpdate } from '../net/NetClient';
 import { PetSprite } from './PetSprite';
 import { FarmBuilder, FarmScene, FARM_ORIGIN } from './FarmBuilder';
 
-// The west "monster forest" zone lives far from the village; distance fog hides
-// one zone from another, so travelling between zones is just a teleport.
+// Far zone origins (distance fog hides one zone from another, so travelling
+// between zones is just a teleport). West forest = -X, north sky island = -Z.
 const FOREST_ORIGIN = new THREE.Vector3(-400, 0, 0);
+const SKY_ORIGIN = new THREE.Vector3(0, 0, -420);
 import { FarmSystem, PlotState, PlotView } from '../game/FarmSystem';
 import { CROPS, CropDef } from '../game/crops';
 
@@ -183,18 +184,21 @@ export class GameController {
   private lastPrompt: string | null = null;
 
   // --- Multi-zone world (village hub <-> home farm <-> west monster forest) ---
-  private currentZone: 'village' | 'home' | 'forest' = 'village';
+  private currentZone: 'village' | 'home' | 'forest' | 'sky' = 'village';
   private forestSpawn = new THREE.Vector3(FOREST_ORIGIN.x + 30, 0, FOREST_ORIGIN.z);
+  private skySpawn = new THREE.Vector3(SKY_ORIGIN.x, 0, SKY_ORIGIN.z + 30);
   // Edge signposts that travel between zones (world-space, range-based).
-  private connections: { x: number; z: number; target: 'village' | 'forest'; label: string }[] = [
+  private connections: { x: number; z: number; target: 'village' | 'forest' | 'sky'; label: string }[] = [
     { x: -38, z: 0, target: 'forest', label: '怪物森林' },
     { x: FOREST_ORIGIN.x + 38, z: FOREST_ORIGIN.z, target: 'village', label: '暖暖鼴谷' },
+    { x: 0, z: -38, target: 'sky', label: '雲端空島' },
+    { x: SKY_ORIGIN.x, z: SKY_ORIGIN.z + 38, target: 'village', label: '暖暖鼴谷' },
   ];
   private stalkMat = new THREE.MeshStandardMaterial({ color: 0x4f9d57, roughness: 1 });
   private cropFruitMats = new Map<number, THREE.MeshStandardMaterial>();
   private onPlotInteract: ((index: number, view: PlotView) => void) | null = null;
   private onPromptChange: ((text: string | null) => void) | null = null;
-  private onSceneChange: ((scene: 'home' | 'village' | 'forest') => void) | null = null;
+  private onSceneChange: ((scene: 'home' | 'village' | 'forest' | 'sky') => void) | null = null;
 
   // --- Multiplayer (presence + chat) ---
   private net: NetClient | null = null;
@@ -311,6 +315,21 @@ export class GameController {
       color: 'bg-green-700',
       x: FOREST_ORIGIN.x + 28,
       z: FOREST_ORIGIN.z + 4
+    },
+    {
+      id: 'cloud_keeper',
+      name: '雲端守望者 希芙',
+      role: '空島看守者',
+      description: '住在雲端空島，守護著閃爍的星鈴。',
+      dialogs: [
+        '歡迎來到雲端空島～小心別走到邊邊掉下去囉。',
+        '北邊那顆會發光的星鈴，據說能聽見願望。',
+        '從這裡看下去，整個暖暖鼴谷都好小好可愛。',
+        '想回村莊的話，南邊的指示牌按 E 就行了。'
+      ],
+      color: 'bg-sky-400',
+      x: SKY_ORIGIN.x + 6,
+      z: SKY_ORIGIN.z + 6
     }
   ];
 
@@ -367,7 +386,7 @@ export class GameController {
     this.plazaBuilder = new PlazaBuilder();
     this.plazaBuilder.buildVillage(this.scene, true);
     this.plazaBuilder.buildForest(this.scene, FOREST_ORIGIN.x, FOREST_ORIGIN.z, true); // west monster zone
-    this.plazaBuilder.buildSkyArchipelago(this.scene); // restored: floating sky islands + docks
+    this.plazaBuilder.buildSkyZone(this.scene, SKY_ORIGIN.x, SKY_ORIGIN.z, true); // north sky-island zone
     this.createCollectibles();
     this.createNpcMarkers();
     this.createQuestBeacon();
@@ -796,7 +815,7 @@ export class GameController {
   public setFarmCallbacks(cb: {
     onPlotInteract?: (index: number, view: PlotView) => void;
     onPromptChange?: (text: string | null) => void;
-    onSceneChange?: (scene: 'home' | 'village' | 'forest') => void;
+    onSceneChange?: (scene: 'home' | 'village' | 'forest' | 'sky') => void;
   }) {
     this.onPlotInteract = cb.onPlotInteract ?? null;
     this.onPromptChange = cb.onPromptChange ?? null;
@@ -805,7 +824,7 @@ export class GameController {
 
   // Travel between zones (village hub / home farm / west forest). Each zone is
   // built at a far origin, so this is just a teleport to the zone's spawn.
-  public travelTo(zone: 'village' | 'home' | 'forest') {
+  public travelTo(zone: 'village' | 'home' | 'forest' | 'sky') {
     if (zone === this.currentZone) return;
     if (this.currentZone === 'village') {
       this.villageSpawn.set(this.playerPos.x, 0, this.playerPos.z);
@@ -815,7 +834,10 @@ export class GameController {
     this.clearMoveTarget();
     this.clearPrompt();
 
-    const spawn = zone === 'home' ? this.farmScene.spawn : zone === 'forest' ? this.forestSpawn : this.villageSpawn;
+    const spawn = zone === 'home' ? this.farmScene.spawn
+      : zone === 'forest' ? this.forestSpawn
+      : zone === 'sky' ? this.skySpawn
+      : this.villageSpawn;
     this.playerPos.copy(spawn);
     this.playerVel.set(0, 0, 0);
     this.player.mesh.position.copy(this.playerPos);
@@ -837,6 +859,7 @@ export class GameController {
 
   private zoneOrigin(): { x: number; z: number } {
     if (this.currentZone === 'forest') return { x: FOREST_ORIGIN.x, z: FOREST_ORIGIN.z };
+    if (this.currentZone === 'sky') return { x: SKY_ORIGIN.x, z: SKY_ORIGIN.z };
     if (this.currentZone === 'home') return { x: FARM_ORIGIN.x, z: FARM_ORIGIN.z };
     return { x: 0, z: 0 };
   }
@@ -844,6 +867,7 @@ export class GameController {
   // Keep the player within the current zone's circular bounds.
   private clampToZone() {
     const origin = this.currentZone === 'forest' ? FOREST_ORIGIN
+      : this.currentZone === 'sky' ? SKY_ORIGIN
       : this.currentZone === 'home' ? FARM_ORIGIN
       : { x: 0, z: 0 };
     const maxR = this.currentZone === 'home' ? 27 : 41;
@@ -1614,8 +1638,8 @@ export class GameController {
 
       monster.attackCooldown -= deltaTime;
       if (chase && dist < 1.55 && monster.attackCooldown <= 0) {
-        const damage = 5 + monster.level * 3;
-        monster.attackCooldown = 1.7;
+        const damage = 2 + monster.level; // gentler (was 5 + level*3)
+        monster.attackCooldown = 2.2;
         this.onPlayerDamaged({ monsterName: monster.name, damage });
         this.onChatMessage({
           id: Math.random().toString(),
@@ -1819,9 +1843,7 @@ export class GameController {
     // Collect glowing field items
     this.checkCollectibles();
 
-    // Sky-island dock teleporters (restored). The RO ground portal stays disabled.
-    this.checkSkyDocks(deltaTime);
-    this.checkSkyEasterEggs();
+    // (Sky island is now a proper north zone reached via the village signpost.)
 
     // Alert React UI on coordinate updates
     this.onPositionUpdate({ x: this.playerPos.x, z: this.playerPos.z });
@@ -2149,11 +2171,12 @@ export class GameController {
     // A. Zone-tinted ground
     const isForest = this.currentZone === 'forest';
     const isHome = this.currentZone === 'home';
-    ctx.fillStyle = isForest ? '#3f6630' : isHome ? '#7bbd54' : '#5aa64a';
+    const isSky = this.currentZone === 'sky';
+    ctx.fillStyle = isForest ? '#3f6630' : isHome ? '#7bbd54' : isSky ? '#bfe0ff' : '#5aa64a';
     ctx.beginPath();
     ctx.arc(center, center, size / 2 - 2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = isForest ? '#33522a' : isHome ? '#8ccc63' : '#6fbb55';
+    ctx.fillStyle = isForest ? '#33522a' : isHome ? '#8ccc63' : isSky ? '#d6ecff' : '#6fbb55';
     ctx.beginPath();
     ctx.arc(center, center, size / 2.6, 0, Math.PI * 2);
     ctx.fill();
