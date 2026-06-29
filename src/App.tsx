@@ -166,6 +166,7 @@ export default function App() {
   });
   const [battleExp, setBattleExp] = useState(0);
   const [monsterKills, setMonsterKills] = useState(0);
+  const [harvestCount, setHarvestCount] = useState(0); // total crops harvested (story quest)
   const [loot, setLoot] = useState({
     starHerb: 0,
     windShard: 0,
@@ -219,124 +220,74 @@ export default function App() {
   // Interactive Quests list
   const [quests, setQuests] = useState<GameQuest[]>([
     {
-      id: 'kafra_talk',
-      title: '第一章：星碎之兆',
-      description: '向東側的卡普拉職員蒂亞打聽王都最近的魔力異常情報。',
-      target: '卡普拉職員 蒂亞',
+      id: 'chief_welcome',
+      title: '序章：來到暖暖鼴谷',
+      description: '靠近村莊嚮導蒂亞（東側）打聲招呼，認識這個溫馨的小村莊。',
+      target: '村莊嚮導 蒂亞',
       progress: 0,
       targetCount: 1,
       completed: false,
-      rewardZeny: 200
+      rewardZeny: 50
     },
     {
-      id: 'commander_talk',
-      title: '禁衛軍的徵召',
-      description: '前往北門附近，向指揮官瓦爾特報到。',
-      target: '指揮官 瓦爾特',
+      id: 'first_harvest',
+      title: '第一章：第一桶收成',
+      description: '進入「我的農場」，買種子種下作物，等它長大後收成一次。',
+      target: '收成作物 ×1',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 80
+    },
+    {
+      id: 'get_pet',
+      title: '第二章：毛茸茸的夥伴',
+      description: '在角色卡召喚你的史萊姆寵物，讓牠跟在身邊。',
+      target: '召喚寵物',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 60
+    },
+    {
+      id: 'visit_forest',
+      title: '第三章：西邊的騷動',
+      description: '走到村莊「西側」邊緣的指示牌，按 E 進入怪物森林。',
+      target: '怪物森林入口',
+      progress: 0,
+      targetCount: 1,
+      completed: false,
+      rewardZeny: 100
+    },
+    {
+      id: 'slay_monsters',
+      title: '第四章：史萊姆討伐',
+      description: '在怪物森林揮劍（F／A）擊倒 3 隻怪物。',
+      target: '擊倒怪物',
+      progress: 0,
+      targetCount: 3,
+      completed: false,
+      rewardZeny: 150
+    },
+    {
+      id: 'gather_loot',
+      title: '第五章：素材收集',
+      description: '從怪物身上收集 3 個素材（星露草／風晶／護符）。',
+      target: '怪物素材 ×3',
+      progress: 0,
+      targetCount: 3,
+      completed: false,
+      rewardZeny: 180
+    },
+    {
+      id: 'hunter_report',
+      title: '終章：獵人的感謝',
+      description: '回到森林入口，向森林獵人蘿菈回報你的戰果。',
+      target: '森林獵人 蘿菈',
       progress: 0,
       targetCount: 1,
       completed: false,
       rewardZeny: 250
-    },
-    {
-      id: 'rune_hunter',
-      title: '回收不穩定符文',
-      description: '在廣場周圍收集 2 枚散落的藍色魔力符文。',
-      target: '魔力符文',
-      progress: 0,
-      targetCount: 2,
-      completed: false,
-      rewardZeny: 450
-    },
-    {
-      id: 'scholar_talk',
-      title: '賢者的鑑定',
-      description: '將符文帶給西北方的大賢者艾爾文。',
-      target: '大賢者 艾爾文',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 300
-    },
-    {
-      id: 'portal',
-      title: '裂縫調查',
-      description: '踏入北側發光的青色傳送門，調查異常源頭。',
-      target: '異常傳送門',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 500
-    },
-    {
-      id: 'sky_dock',
-      title: '空島航線：雲港啟航',
-      description: '前往東側雲港碼頭，搭乘雲帆船抵達第一座遠端空島。',
-      target: '星風空島碼頭',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 650
-    },
-    {
-      id: 'wind_bridge',
-      title: '空島航線：風橋漫步',
-      description: '穿越空島之間的木橋，確認碎光航道仍然穩定。',
-      target: '風橋中央',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 700
-    },
-    {
-      id: 'sky_secret',
-      title: '空島彩蛋：星鈴高台',
-      description: '抵達高處的星鈴符文，找出藏在空島邊緣的祕密。',
-      target: '星鈴彩蛋',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 900
-    },
-    {
-      id: 'wanderer_talk',
-      title: '暗處的真相',
-      description: '尋找東南角落的神祕流浪者鴉，詢問王室隱瞞的祕密。',
-      target: '神祕流浪者 鴉',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 400
-    },
-    {
-      id: 'blacksmith_talk',
-      title: '備戰狀態',
-      description: '與南方的鐵匠漢森確認裝備狀態，準備迎接戰鬥。',
-      target: '鐵匠 漢森',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 350
-    },
-    {
-      id: 'potions',
-      title: '最終補給',
-      description: '向西側的鍊金術師弗拉梅爾購買足夠的藥水。',
-      target: '鍊金術師 弗拉梅爾',
-      progress: 0,
-      targetCount: 1,
-      completed: false,
-      rewardZeny: 350
-    },
-    {
-      id: 'battle_training',
-      title: '冒險訓練：討伐怪物',
-      description: '在村莊周邊擊倒 3 隻怪物，獲得戰鬥經驗與戰利品。',
-      target: '附近怪物',
-      progress: 0,
-      targetCount: 3,
-      completed: false,
-      rewardZeny: 520
     }
   ]);
 
@@ -546,75 +497,29 @@ export default function App() {
 
         let triggered = false;
 
-        if (q.id === 'kafra_talk' && activeNPC?.id === 'kafra') {
-          triggered = true;
-        }
-
-        if (q.id === 'commander_talk' && activeNPC?.id === 'commander') {
-          triggered = true;
-        }
-
-        if (q.id === 'rune_hunter' && collection.rune >= 2) {
-          triggered = true;
-        }
-
-        if (q.id === 'scholar_talk' && activeNPC?.id === 'scholar') {
-          triggered = true;
-        }
-
-        if (q.id === 'portal') {
-          // Portal is at (0, 32)
-          const dist = Math.sqrt(playerX ** 2 + (playerZ - 32) ** 2);
-          if (dist < 3.0) triggered = true;
-        }
-
-        if (q.id === 'sky_dock') {
-          if (playerX > 88 && playerX < 106 && playerZ > -9 && playerZ < 9) triggered = true;
-        }
-
-        if (q.id === 'wind_bridge') {
-          if (playerX > 112 && playerX < 130 && playerZ > 7 && playerZ < 22) triggered = true;
-        }
-
-        if (q.id === 'sky_secret') {
-          const dist = Math.sqrt((playerX - 138) ** 2 + (playerZ - 30) ** 2);
-          if (dist < 3.0 || collection.total >= 11) triggered = true;
-        }
-
-        if (q.id === 'wanderer_talk' && activeNPC?.id === 'wanderer') {
-          triggered = true;
-        }
-
-        if (q.id === 'blacksmith_talk' && activeNPC?.id === 'blacksmith') {
-          triggered = true;
-        }
-
-        if (q.id === 'potions' && activeNPC?.id === 'alchemist') {
-          triggered = true;
-        }
-
-        if (q.id === 'battle_training' && monsterKills >= q.targetCount) {
-          triggered = true;
-        }
+        // --- Cozy Mossburrow story line ---
+        if (q.id === 'chief_welcome' && activeNPC?.id === 'kafra') triggered = true;
+        if (q.id === 'first_harvest' && harvestCount >= 1) triggered = true;
+        if (q.id === 'get_pet' && petOn) triggered = true;
+        if (q.id === 'visit_forest' && zone === 'forest') triggered = true;
+        if (q.id === 'slay_monsters' && monsterKills >= q.targetCount) triggered = true;
+        if (q.id === 'gather_loot' && (loot.starHerb + loot.windShard + loot.charmFragment) >= q.targetCount) triggered = true;
+        if (q.id === 'hunter_report' && activeNPC?.id === 'forest_hunter') triggered = true;
 
         if (triggered) {
           // Grant Reward and level up
-          triggerToast(`任務完成：${q.title}！（+${q.rewardZeny} Zeny，獲得經驗）`);
+          triggerToast(`任務完成：${q.title}！（+${q.rewardZeny} 橡實，升級）`);
           gameAudio.playChime();
-          
+
           setZeny((z) => z + q.rewardZeny);
           setLevel((l) => {
             const nextLvl = l + 1;
             setUnusedPoints((p) => p + 5); // Add stats points on level up!
-            
-            // Job upgrade at level 5
+
+            // Cozy title progression
             if (nextLvl >= 5 && jobClass === '初心者') {
-              setJobClass('皇家騎士');
-              triggerToast('轉職完成：你成為了抵抗深淵的【皇家騎士】！');
-              // Custom cape change to blue steel/gold
-              if (gameControllerRef.current) {
-                gameControllerRef.current.player.setCapeColor(0x1565c0);
-              }
+              setJobClass('資深村民');
+              triggerToast('稱號提升：你成為了【資深村民】！');
             }
             return nextLvl;
           });
@@ -630,7 +535,7 @@ export default function App() {
       // re-render (previously a new array was returned on every coordinate tick).
       return anyChange ? next : prevQuests;
     });
-  }, [coords.x, coords.z, activeNPC, collection.total, collection.rune, monsterKills]);
+  }, [coords.x, coords.z, activeNPC, harvestCount, petOn, zone, monsterKills, loot.starHerb, loot.windShard, loot.charmFragment]);
 
   // Keep the world log pinned to the newest message so it is never hidden (#7)
   useEffect(() => {
@@ -722,6 +627,7 @@ export default function App() {
         setProduce((p) => ({ ...p, [def.id]: (p[def.id] ?? 0) + def.yieldQty }));
         setZeny((z) => z + def.sellPrice * def.yieldQty);
         setFarmExp((e) => e + def.exp);
+        setHarvestCount((n) => n + 1);
         triggerToast(`收成 ${def.name} ×${def.yieldQty}（+${def.sellPrice * def.yieldQty} 橡實）`);
       }
       return;
@@ -1375,13 +1281,11 @@ export default function App() {
 
           <div className="max-h-[8.5rem] space-y-2 overflow-y-auto pr-1 scroll-slim">
             {quests.map((q) => {
-              const liveProgress = q.id === 'field_collector'
-                ? Math.min(collection.total, q.targetCount)
-                : q.id === 'rune_hunter'
-                  ? Math.min(collection.rune, q.targetCount)
-                  : q.id === 'battle_training'
-                    ? Math.min(monsterKills, q.targetCount)
-                    : q.progress;
+              const liveProgress = q.id === 'slay_monsters'
+                ? Math.min(monsterKills, q.targetCount)
+                : q.id === 'gather_loot'
+                  ? Math.min(loot.starHerb + loot.windShard + loot.charmFragment, q.targetCount)
+                  : q.progress;
 
               return (
                 <div key={q.id} className="rounded-lg border border-slate-700/45 bg-slate-950/34 p-2.5">

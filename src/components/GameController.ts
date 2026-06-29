@@ -638,39 +638,17 @@ export class GameController {
     const id = this.activeQuestId;
     let target: { x: number; z: number } | null = null;
 
-    if (id === 'fountain') {
-      target = { x: 0, z: 0 };
-    } else if (id === 'portal') {
-      target = { x: 0, z: 32 };
-    } else if (id === 'sky_dock') {
-      target = { x: 35, z: 12 };
-    } else if (id === 'wind_bridge') {
-      target = { x: 121, z: 14 };
-    } else if (id === 'sky_secret') {
-      target = { x: 138, z: 30 };
-    } else if (id === 'kafra_talk') {
+    // Cozy Mossburrow story targets
+    if (id === 'chief_welcome') {
       target = this.npcCoord('kafra');
-    } else if (id === 'commander_talk') {
-      target = this.npcCoord('commander');
-    } else if (id === 'scholar_talk') {
-      target = this.npcCoord('scholar');
-    } else if (id === 'wanderer_talk') {
-      target = this.npcCoord('wanderer');
-    } else if (id === 'blacksmith_talk') {
-      target = this.npcCoord('blacksmith');
-    } else if (id === 'potions') {
-      target = this.npcCoord('alchemist');
-    } else if (id === 'towers') {
-      target = this.nearestPoint([
-        { x: -25, z: -25 }, { x: 25, z: -25 }, { x: -25, z: 25 }, { x: 25, z: 25 },
-      ]);
-    } else if (id === 'field_collector') {
-      target = this.nearestCollectible();
-    } else if (id === 'rune_hunter') {
-      target = this.nearestCollectible('rune');
-    } else if (id === 'battle_training') {
+    } else if (id === 'visit_forest') {
+      target = { x: -38, z: 0 }; // west signpost to the forest
+    } else if (id === 'slay_monsters' || id === 'gather_loot') {
       target = this.nearestMonster();
+    } else if (id === 'hunter_report') {
+      target = this.npcCoord('forest_hunter');
     }
+    // (first_harvest / get_pet are UI actions — no in-world beacon.)
 
     this.questTarget = target;
     if (this.questBeacon) {
