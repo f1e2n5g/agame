@@ -16,7 +16,68 @@ export class PlazaBuilder {
   public npcMeshes: THREE.Group[] = [];
   public animatedMeshes: { mesh: THREE.Mesh; type: string; param: number }[] = [];
 
+  private cobbleTex: THREE.CanvasTexture | null = null;
+  private stoneBrickTex: THREE.CanvasTexture | null = null;
+  private woodPlankTex: THREE.CanvasTexture | null = null;
+  private stripedTextures = new Map<string, THREE.CanvasTexture>();
+  private bannerTextures = new Map<string, THREE.CanvasTexture>();
+
   constructor() {}
+
+  public getCobblestoneTexture(): THREE.CanvasTexture {
+    if (!this.cobbleTex) {
+      this.cobbleTex = this.createCobblestoneTexture();
+    }
+    return this.cobbleTex;
+  }
+
+  public getStoneBrickTexture(): THREE.CanvasTexture {
+    if (!this.stoneBrickTex) {
+      this.stoneBrickTex = this.createStoneBrickTexture();
+    }
+    return this.stoneBrickTex;
+  }
+
+  public getWoodPlanksTexture(): THREE.CanvasTexture {
+    if (!this.woodPlankTex) {
+      this.woodPlankTex = this.createWoodPlanksTexture();
+    }
+    return this.woodPlankTex;
+  }
+
+  public getStripedTextureCached(color1: string, color2: string): THREE.CanvasTexture {
+    const key = `${color1}_${color2}`;
+    let tex = this.stripedTextures.get(key);
+    if (!tex) {
+      tex = this.createStripedTexture(color1, color2);
+      this.stripedTextures.set(key, tex);
+    }
+    return tex;
+  }
+
+  public getBannerTextureCached(label: string, bg: string, fg = '#ffffff'): THREE.CanvasTexture {
+    const key = `${label}_${bg}_${fg}`;
+    let tex = this.bannerTextures.get(key);
+    if (!tex) {
+      tex = this.createBannerTexture(label, bg, fg);
+      this.bannerTextures.set(key, tex);
+    }
+    return tex;
+  }
+
+  public dispose() {
+    this.cobbleTex?.dispose();
+    this.cobbleTex = null;
+    this.stoneBrickTex?.dispose();
+    this.stoneBrickTex = null;
+    this.woodPlankTex?.dispose();
+    this.woodPlankTex = null;
+    this.stripedTextures.forEach(t => t.dispose());
+    this.stripedTextures.clear();
+    this.bannerTextures.forEach(t => t.dispose());
+    this.bannerTextures.clear();
+  }
+
 
   // Generates procedurally colored textures using HTML canvas
   private createCobblestoneTexture(): THREE.CanvasTexture {
@@ -993,20 +1054,21 @@ export class PlazaBuilder {
     this.animatedMeshes = [];
 
     // Materials
-    const cobbleTex = this.createCobblestoneTexture();
+    const cobbleTex = this.getCobblestoneTexture();
     const groundMaterial = new THREE.MeshToonMaterial({
       map: cobbleTex,
       });
 
-    const stoneBrickTex = this.createStoneBrickTexture();
+    const stoneBrickTex = this.getStoneBrickTexture();
     const stoneWallMaterial = new THREE.MeshToonMaterial({
       map: stoneBrickTex,
       });
 
-    const woodPlankTex = this.createWoodPlanksTexture();
+    const woodPlankTex = this.getWoodPlanksTexture();
     const woodMaterial = new THREE.MeshToonMaterial({
       map: woodPlankTex,
       });
+
 
     const roofRedMaterial = new THREE.MeshToonMaterial({
       color: 0xc62828, // medieval red-shingle roof tiles
@@ -1264,7 +1326,7 @@ export class PlazaBuilder {
       sign.add(pole);
 
       const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 0.06), new THREE.MeshToonMaterial({
-        map: this.createBannerTexture(spec.label, spec.bg),
+        map: this.getBannerTextureCached(spec.label, spec.bg),
         }));
       board.position.y = 1.85;
       board.castShadow = true;
@@ -1528,7 +1590,7 @@ export class PlazaBuilder {
     });
 
     // Canopy striped roof canvas
-    const stripeTex = this.createStripedTexture(color1, color2);
+    const stripeTex = this.getStripedTextureCached(color1, color2);
     const canopyMat = new THREE.MeshToonMaterial({
       map: stripeTex,
       side: THREE.DoubleSide,

@@ -77,6 +77,15 @@ interface FloatingCombatText {
   driftX: number;
 }
 
+interface SkillEffect {
+  root: THREE.Object3D;
+  life: number;
+  duration: number;
+  velocity?: THREE.Vector3;
+  spin?: number;
+  grow?: number;
+}
+
 // Snapshot of all sky/light values for one time-of-day, used to tween between them
 interface EnvState {
   bg: THREE.Color;
@@ -174,6 +183,8 @@ export class GameController {
   private targetMarker: THREE.Group | null = null;
   private autoAttackCooldown = 0;
   private floatingTexts: FloatingCombatText[] = [];
+  private skillEffects: SkillEffect[] = [];
+  private currentCharacter: CharacterKey = 'knight';
 
   // Quest guidance: a glowing beacon + minimap marker pointing at the current objective
   private activeQuestId: string | null = null;
@@ -854,6 +865,7 @@ export class GameController {
 
   // Swap the player's visible character model (knight/mage/rogue/barbarian)
   public setCharacter(key: CharacterKey) {
+    this.currentCharacter = key;
     this.player.setCharacter(key);
     this.net?.updateIdentity({ character: key });
   }
@@ -1683,6 +1695,8 @@ export class GameController {
       this.clearMoveTarget();
       this.player.triggerAttack();
       gameAudio.playSlash();
+      const skillTarget = this.selectedMonster();
+      this.spawnSlashEffect(skillTarget);
       const hit = this.hitNearestMonster();
 
       // Broadcast the swing so other players see our attack animation.
@@ -1746,6 +1760,7 @@ export class GameController {
     monster.hitFlash = 0.18;
     this.updateMonsterHp(monster);
     this.spawnCombatText(monster.mesh.position.x, monster.mesh.position.z, crit ? `${damage}!` : String(damage), crit ? '#fde047' : '#f8fafc');
+    this.spawnImpactEffect(monster, crit);
 
     const body = monster.mesh.children[0] as THREE.Mesh | undefined;
     const mat = body?.material as THREE.MeshStandardMaterial | undefined;
@@ -1817,6 +1832,143 @@ export class GameController {
       baseY: 1.85,
       driftX: (Math.random() - 0.5) * 0.35,
     });
+  }
+
+  private skillPalette() {
+    if (this.currentCharacter === 'mage') return { primary: 0x67e8f9, secondary: 0xa78bfa, text: '#67e8f9' };
+    if (this.currentCharacter === 'rogue') return { primary: 0x86efac, secondary: 0x22d3ee, text: '#86efac' };
+    if (this.currentCharacter === 'barbarian') return { primary: 0xfb7185, secondary: 0xfbbf24, text: '#fb7185' };
+    return { primary: 0xfacc15, secondary: 0x38bdf8, text: '#fde047' };
+  }
+
+  private addSkillEffect(effect: SkillEffect) {
+    this.scene.add(effect.root);
+    this.skillEffects.push(effect);
+  }
+
+  private spawnSlashEffect(target?: MonsterEntity | null) {
+    const palette = this.skillPalette();
+    const forward = new THREE.Vector3(Math.sin(this.player.mesh.rotation.y), 0, Math.cos(this.player.mesh.rotation.y));
+    const right = new THREE.Vector3(forward.z, 0, -forward.x);
+    const center = this.playerPos.clone().add(forward.multiplyScalar(1.05)).add(new THREE.Vector3(0, 1.05, 0));
+
+    const group = new THREE.Group();
+    group.position.copy(center);
+    group.rotation.y = this.player.mesh.rotation.y;
+    group.rotation.z = -0.55;
+
+    const slashMat = new THREE.MeshBasicMaterial({
+      color: palette.primary,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const slash = new THREE.Mesh(new THREE.RingGeometry(0.78, 1.12, 42, 1, -0.78, 1.7), slashMat);
+    slash.scale.set(1.0, 0.62, 1);
+    group.add(slash);
+
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: palette.secondary,
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 5; i++) {
+      const spark = new THREE.Mesh(new THREE.SphereGeometry(0.045 + i * 0.008, 8, 6), sparkMat);
+      spark.position.copy(right.clone().multiplyScalar((i - 2) * 0.24));
+      spark.position.y += (i % 2) * 0.18 - 0.08;
+      group.add(spark);
+    }
+
+    this.addSkillEffect({ root: group, life: 0.28, duration: 0.28, spin: 4.2, grow: 0.85 });
+
+    if (target) {
+      const dist = Math.hypot(target.mesh.position.x - this.playerPos.x, target.mesh.position.z - this.playerPos.z);
+      if (dist > 2.4 && dist < 6.2) this.spawnBladeProjectile(target);
+    }
+  }
+
+  private spawnBladeProjectile(target: MonsterEntity) {
+    const palette = this.skillPalette();
+    const start = this.playerPos.clone().add(new THREE.Vector3(0, 1.05, 0));
+    const end = target.mesh.position.clone().add(new THREE.Vector3(0, 0.85, 0));
+    const dir = end.clone().sub(start);
+    const dist = Math.max(0.1, dir.length());
+    dir.normalize();
+
+    const group = new THREE.Group();
+    group.position.copy(start);
+    group.rotation.y = Math.atan2(dir.x, dir.z);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: palette.secondary,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 1.15), mat);
+    blade.rotation.x = Math.PI / 2;
+    group.add(blade);
+
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), new THREE.MeshBasicMaterial({
+      color: palette.primary,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }));
+    group.add(core);
+
+    this.addSkillEffect({
+      root: group,
+      life: 0.34,
+      duration: 0.34,
+      velocity: dir.multiplyScalar(dist / 0.34),
+      spin: 9,
+    });
+  }
+
+  private spawnImpactEffect(monster: MonsterEntity, crit: boolean) {
+    const palette = this.skillPalette();
+    const group = new THREE.Group();
+    group.position.set(monster.mesh.position.x, 0.08, monster.mesh.position.z);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.25, crit ? 1.45 : 1.05, 44),
+      new THREE.MeshBasicMaterial({
+        color: crit ? 0xfde047 : palette.primary,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    group.add(ring);
+
+    const burstMat = new THREE.MeshBasicMaterial({
+      color: crit ? palette.secondary : palette.primary,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 10; i++) {
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.055, crit ? 0.62 : 0.42, 5), burstMat);
+      const angle = (i / 10) * Math.PI * 2;
+      shard.position.set(Math.cos(angle) * 0.38, 0.48 + (i % 3) * 0.08, Math.sin(angle) * 0.38);
+      shard.rotation.z = -angle;
+      shard.rotation.x = Math.PI / 2;
+      group.add(shard);
+    }
+
+    this.addSkillEffect({ root: group, life: crit ? 0.46 : 0.34, duration: crit ? 0.46 : 0.34, spin: crit ? 3.4 : 2.2, grow: crit ? 1.3 : 0.9 });
   }
 
   private updateMonsterHp(monster: MonsterEntity) {
@@ -1957,6 +2109,49 @@ export class GameController {
       mat.map?.dispose();
       mat.dispose();
       this.floatingTexts = this.floatingTexts.filter((entry) => entry !== item);
+    });
+  }
+
+  private updateSkillEffects(deltaTime: number) {
+    const done: SkillEffect[] = [];
+    this.skillEffects.forEach((effect) => {
+      effect.life -= deltaTime;
+      const age = 1 - Math.max(0, effect.life / effect.duration);
+      if (effect.velocity) effect.root.position.addScaledVector(effect.velocity, deltaTime);
+      if (effect.spin) effect.root.rotation.y += effect.spin * deltaTime;
+      if (effect.grow) {
+        const scale = 1 + age * effect.grow;
+        effect.root.scale.set(scale, scale, scale);
+      }
+
+      effect.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (!mat) return;
+        const fade = Math.max(0, effect.life / effect.duration);
+        const applyFade = (m: THREE.Material) => {
+          if ('opacity' in m) {
+            m.transparent = true;
+            m.opacity = Math.min(m.opacity, fade);
+          }
+        };
+        if (Array.isArray(mat)) mat.forEach(applyFade);
+        else applyFade(mat);
+      });
+
+      if (effect.life <= 0) done.push(effect);
+    });
+
+    done.forEach((effect) => {
+      this.scene.remove(effect.root);
+      effect.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+      this.skillEffects = this.skillEffects.filter((entry) => entry !== effect);
     });
   }
 
@@ -2417,6 +2612,7 @@ export class GameController {
     if (this.currentZone === 'dock') this.updateFishing(deltaTime);
     this.updateZonePrompt();
     this.updateMonsters(deltaTime, totalTime);
+    this.updateSkillEffects(deltaTime);
 
     // 3. Scenery fountain particles, spinning portals, etc.
     this.plazaBuilder.animateWorld(totalTime, deltaTime);
@@ -2608,6 +2804,26 @@ export class GameController {
       mat.dispose();
     });
 
+    this.floatingTexts.forEach((item) => {
+      this.scene.remove(item.sprite);
+      const mat = item.sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    });
+    this.floatingTexts = [];
+
+    this.skillEffects.forEach((effect) => {
+      this.scene.remove(effect.root);
+      effect.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+    });
+    this.skillEffects = [];
+
     // Sprites aren't THREE.Mesh, so dispose their materials/textures explicitly
     this.npcMarkers.forEach((sprite) => {
       const mat = sprite.material as THREE.SpriteMaterial;
@@ -2627,6 +2843,7 @@ export class GameController {
       }
     });
 
+    this.plazaBuilder.dispose();
     this.renderer.dispose();
   }
 }

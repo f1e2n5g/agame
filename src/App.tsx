@@ -28,7 +28,12 @@ import {
   Undo2,
   ChevronDown,
   ChevronUp,
-  PawPrint
+  PawPrint,
+  Crosshair,
+  Gem,
+  Leaf,
+  PackageCheck,
+  Target
 } from 'lucide-react';
 import { CollectibleItem, GameController, MonsterReward, PlayerDamageEvent } from './components/GameController';
 import { CHARACTERS, CharacterKey } from './components/Character';
@@ -46,62 +51,16 @@ type NpcChatEntry = {
   text: string;
 };
 
-const VirtualJoystick = ({ onMove, onEnd }: { onMove: (x: number, y: number) => void, onEnd: () => void }) => {
-  const baseRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(false);
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setActive(true);
-    handlePointerMove(e);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!active || !baseRef.current || !stickRef.current) return;
-    const rect = baseRef.current.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const maxDist = rect.width / 2.5;
-
-    let dx = e.clientX - centerX;
-    let dy = e.clientY - centerY;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-
-    if (dist > maxDist) {
-      dx = (dx / dist) * maxDist;
-      dy = (dy / dist) * maxDist;
-    }
-
-    stickRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
-    onMove(dx / maxDist, dy / maxDist);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    setActive(false);
-    if (stickRef.current) {
-      stickRef.current.style.transform = `translate(0px, 0px)`;
-    }
-    onEnd();
-  };
-
-  return (
-    <div 
-      ref={baseRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      className="w-32 h-32 rounded-full bg-slate-900/40 border-2 border-white/20 touch-none flex items-center justify-center backdrop-blur-sm pointer-events-auto shadow-xl"
-    >
-      <div 
-        ref={stickRef}
-        className="w-12 h-12 rounded-full bg-white/70 shadow-md transition-transform duration-75"
-      />
-    </div>
-  );
-};
+import { CoordsDisplay } from './components/ui/CoordsDisplay';
+import { VirtualJoystick } from './components/ui/VirtualJoystick';
+import { MinimapPanel } from './components/ui/MinimapPanel';
+import { CharacterStatsPanel } from './components/ui/CharacterStatsPanel';
+import { StatsAllocationPanel } from './components/ui/StatsAllocationPanel';
+import { QuestPanel } from './components/ui/QuestPanel';
+import { NpcDialoguePanel } from './components/ui/NpcDialoguePanel';
+import { WorldLogPanel } from './components/ui/WorldLogPanel';
+import { SettingsPanel } from './components/ui/SettingsPanel';
+import { HelpPanel } from './components/ui/HelpPanel';
 
 // Multiplayer realtime endpoint (Cloudflare Worker + WorldRoom Durable Object)
 const REALTIME_URL = 'wss://agame-realtime.f1e2n5g.workers.dev/room/prontera';
@@ -148,11 +107,57 @@ export default function App() {
   const [audioDismissed, setAudioDismissed] = useState(false);
 
   // Player Stats & Coordinates (thinned out frequency update)
-  const [coords, setCoords] = useState({ x: 0, z: 10 });
+  const coordsRef = useRef({ x: 0, z: 10 });
   const [playerName, setPlayerName] = useState('新手冒險者');
   const [isEditingName, setIsEditingName] = useState(false);
   const [level, setLevel] = useState(1);
   const [jobClass, setJobClass] = useState('初心者');
+
+  const [zone, setZone] = useState<'village' | 'home' | 'forest' | 'sky' | 'dock'>('village');
+
+  // Synchronization refs for callbacks
+  const zoneRef = useRef(zone);
+  useEffect(() => {
+    zoneRef.current = zone;
+  }, [zone]);
+
+  const jobClassRef = useRef(jobClass);
+  useEffect(() => {
+    jobClassRef.current = jobClass;
+  }, [jobClass]);
+
+  function completeQuest(questId: string) {
+    setQuests((prevQuests) => {
+      let anyChange = false;
+      const next = prevQuests.map((q) => {
+        if (q.id === questId && !q.completed) {
+          triggerToast(`任務完成：${q.title}！（+${q.rewardZeny} 橡實，升級）`);
+          gameAudio.playChime();
+
+          setZeny((z) => z + q.rewardZeny);
+          setLevel((l) => {
+            const nextLvl = l + 1;
+            setUnusedPoints((p) => p + 5); // Add stats points on level up!
+
+            if (nextLvl >= 5 && jobClassRef.current === '初心者') {
+              setJobClass('資深村民');
+              triggerToast('稱號提升：你成為了【資深村民】！');
+            }
+            return nextLvl;
+          });
+
+          anyChange = true;
+          return { ...q, progress: q.targetCount, completed: true };
+        }
+        return q;
+      });
+      return anyChange ? next : prevQuests;
+    });
+  }
+
+  const completeQuestRef = useRef<(id: string) => void>(() => {});
+  completeQuestRef.current = completeQuest;
+
   const [hp, setHp] = useState(120);
   const [maxHp, setMaxHp] = useState(120);
   const [sp, setSp] = useState(30);
@@ -197,6 +202,7 @@ export default function App() {
     wanderer: []
   });
   const [npcInput, setNpcInput] = useState('');
+  const [npcPanelOpen, setNpcPanelOpen] = useState(false);
   const [npcLoadingId, setNpcLoadingId] = useState<NpcId | null>(null);
   const [npcError, setNpcError] = useState<string | null>(null);
   const [chatLog, setChatLog] = useState<ChatMessage[]>([
@@ -323,7 +329,6 @@ export default function App() {
 
   // --- Farm / Mossburrow ---
   const [inHome, setInHome] = useState(false);
-  const [zone, setZone] = useState<'village' | 'home' | 'forest' | 'sky' | 'dock'>('village');
   const [fishCount, setFishCount] = useState(0);
   const [plotPrompt, setPlotPrompt] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<Record<string, number>>({ turnip: 3, carrot: 2 });
@@ -350,16 +355,26 @@ export default function App() {
       containerRef.current,
       canvasRef.current,
       (pos) => {
-        // Coordinate callback. Only push to React when the *rounded* coords actually
-        // change — otherwise the whole HUD re-rendered ~20x/sec even while standing
-        // still, which was the main cause of the UI feeling laggy ("很卡").
         const now = Date.now();
         if (now - lastUpdate > 80) {
           const rx = Math.round(pos.x);
           const rz = Math.round(pos.z);
           if (rx !== lastCoordsRef.current.x || rz !== lastCoordsRef.current.z) {
             lastCoordsRef.current = { x: rx, z: rz };
-            setCoords({ x: rx, z: rz });
+            coordsRef.current = { x: rx, z: rz };
+            
+            // Dispatch event for local CoordsDisplay
+            window.dispatchEvent(new CustomEvent('player-coords', { detail: { x: rx, z: rz } }));
+
+            // Check for sky zone star-bell completion
+            if (zoneRef.current === 'sky') {
+              const bellX = 0;
+              const bellZ = -420 - 26; // SKY_ORIGIN.z - 26
+              const dist = Math.hypot(rx - bellX, rz - bellZ);
+              if (dist < 4.0) {
+                completeQuestRef.current('star_bell');
+              }
+            }
           }
           lastUpdate = now;
         }
@@ -493,6 +508,7 @@ export default function App() {
   useEffect(() => {
     setNpcInput('');
     setNpcError(null);
+    setNpcPanelOpen(false);
   }, [activeNPC?.id]);
 
   useEffect(() => {
@@ -517,11 +533,8 @@ export default function App() {
     }
   }, [npcChats, npcLoadingId]);
 
-  // 3. Quest Detection Logic triggered on coordinate or level updates
+  // 3. Quest Detection Logic triggered on state updates (no coordinate updates)
   useEffect(() => {
-    const playerX = coords.x;
-    const playerZ = coords.z;
-
     setQuests((prevQuests) => {
       let anyChange = false;
       const next = prevQuests.map((q) => {
@@ -539,11 +552,6 @@ export default function App() {
         if (q.id === 'hunter_report' && activeNPC?.id === 'forest_hunter') triggered = true;
         // Side quests
         if (q.id === 'fishing_intro' && fishCount >= q.targetCount) triggered = true;
-        if (q.id === 'star_bell' && zone === 'sky') {
-          const bellX = 0, bellZ = -420 - 26; // SKY_ORIGIN.z - 26
-          const dist = Math.hypot(playerX - bellX, playerZ - bellZ);
-          if (dist < 4.0) triggered = true;
-        }
 
         if (triggered) {
           // Grant Reward and level up
@@ -555,8 +563,7 @@ export default function App() {
             const nextLvl = l + 1;
             setUnusedPoints((p) => p + 5); // Add stats points on level up!
 
-            // Cozy title progression
-            if (nextLvl >= 5 && jobClass === '初心者') {
+            if (nextLvl >= 5 && jobClassRef.current === '初心者') {
               setJobClass('資深村民');
               triggerToast('稱號提升：你成為了【資深村民】！');
             }
@@ -570,11 +577,9 @@ export default function App() {
         return q;
       });
 
-      // Keep the same array reference when nothing changed so React skips the
-      // re-render (previously a new array was returned on every coordinate tick).
       return anyChange ? next : prevQuests;
     });
-  }, [coords.x, coords.z, activeNPC, harvestCount, petOn, zone, monsterKills, loot.starHerb, loot.windShard, loot.charmFragment, fishCount]);
+  }, [activeNPC, harvestCount, petOn, zone, monsterKills, loot.starHerb, loot.windShard, loot.charmFragment, fishCount]);
 
   // Keep the world log pinned to the newest message so it is never hidden (#7)
   useEffect(() => {
@@ -606,15 +611,15 @@ export default function App() {
   }, []);
 
   // Helper trigger banner toast
-  const triggerToast = (msg: string) => {
+  function triggerToast(msg: string) {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
     }, 4500);
-  };
+  }
 
   // Handle music start/stop safely on user click
-  const toggleMusic = () => {
+  function toggleMusic() {
     setAudioStarted(true);
     if (musicPlaying) {
       gameAudio.stopMusic();
@@ -625,7 +630,7 @@ export default function App() {
       setMusicPlaying(true);
       appendSystemMessage('背景音樂已開始播放。');
     }
-  };
+  }
 
   const handleMusicVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const vol = parseFloat(e.target.value);
@@ -639,25 +644,25 @@ export default function App() {
     gameAudio.setSfxVolume(vol);
   };
 
-  const handleTimeOfDay = (time: TimeOfDay) => {
+  function handleTimeOfDay(time: TimeOfDay) {
     setTimeOfDayState(time);
     if (gameControllerRef.current) {
       gameControllerRef.current.setTimeOfDay(time);
       const label = time === 'day' ? '白天' : time === 'sunset' ? '黃昏' : '夜晚';
       appendSystemMessage(`時間已切換為：${label}。`);
     }
-  };
+  }
 
   // ---- Zone toggle: from the village go to your farm; from anywhere else go back. ----
-  const handleToggleHome = () => {
+  function handleToggleHome() {
     const gc = gameControllerRef.current;
     if (!gc) return;
     if (zone === 'village') gc.enterHome();
     else gc.enterVillage();
-  };
+  }
 
   // ---- Farm: plant / harvest on a plot ----
-  const handlePlotInteract = (index: number, view: PlotView) => {
+  function handlePlotInteract(index: number, view: PlotView) {
     const gc = gameControllerRef.current;
     if (!gc) return;
     if (view.crop && view.ready) {
@@ -681,10 +686,10 @@ export default function App() {
         appendSystemMessage(`種下了 ${CROPS[selectedSeed].name}，耐心等它長大吧。`);
       }
     }
-  };
+  }
 
   // ---- Farm: buy a seed from the stall ----
-  const buySeed = (cropId: string) => {
+  function buySeed(cropId: string) {
     const def = CROPS[cropId];
     if (!def) return;
     if (zeny < def.seedCost) {
@@ -695,21 +700,23 @@ export default function App() {
     setSeeds((s) => ({ ...s, [cropId]: (s[cropId] ?? 0) + 1 }));
     setSelectedSeed(cropId);
     gameAudio.playChime();
-  };
+  }
 
   // ---- Persistence: build a snapshot + debounced save ----
-  const buildSaveData = (): SaveData => ({
-    v: 1,
-    nickname: playerName,
-    character,
-    acorns: zeny,
-    exp: farmExp,
-    level,
-    seeds,
-    produce,
-    plots: gameControllerRef.current?.getFarmState(),
-    pet: petOn ? 'slime' : null,
-  });
+  function buildSaveData(): SaveData {
+    return {
+      v: 1,
+      nickname: playerName,
+      character,
+      acorns: zeny,
+      exp: farmExp,
+      level,
+      seeds,
+      produce,
+      plots: gameControllerRef.current?.getFarmState(),
+      pet: petOn ? 'slime' : null,
+    };
+  }
   const buildSaveRef = useRef(buildSaveData);
   buildSaveRef.current = buildSaveData;
   const queueSave = () => saveClientRef.current?.save(buildSaveRef.current());
@@ -718,7 +725,7 @@ export default function App() {
   const plotInteractRef = useRef(handlePlotInteract);
   plotInteractRef.current = handlePlotInteract;
 
-  const handlePetToggle = () => {
+  function handlePetToggle() {
     setPetOn((on) => {
       const next = !on;
       gameControllerRef.current?.setPet(next);
@@ -726,25 +733,25 @@ export default function App() {
       appendSystemMessage(next ? '寵物已召喚：粉紅史萊姆。' : '已收回寵物。');
       return next;
     });
-  };
+  }
 
-  const handleCharacterChange = (key: CharacterKey) => {
+  function handleCharacterChange(key: CharacterKey) {
     setCharacter(key);
     gameControllerRef.current?.setCharacter(key);
     const label = CHARACTERS.find((c) => c.key === key)?.label ?? key;
     gameAudio.playChime();
     appendSystemMessage(`已切換角色外觀為：${label}。`);
-  };
+  }
 
-  const handleQualityChange = (qual: GraphicQuality) => {
+  function handleQualityChange(qual: GraphicQuality) {
     setGraphicQuality(qual);
     if (gameControllerRef.current) {
       gameControllerRef.current.setQuality(qual);
       appendSystemMessage(`畫質已切換為：${qual === 'high' ? '高品質' : '效能優先'}。`);
     }
-  };
+  }
 
-  const appendSystemMessage = (text: string) => {
+  function appendSystemMessage(text: string) {
     setChatLog((prev) => [
       ...prev,
       {
@@ -755,10 +762,10 @@ export default function App() {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     ]);
-  };
+  }
 
   // Input Chat Submitter
-  const handleSendChat = (e: React.FormEvent) => {
+  function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
     if (!inputChat.trim()) return;
 
@@ -803,10 +810,10 @@ export default function App() {
         setShowHelpPanel(true);
       }
     }, 400);
-  };
+  }
 
   // RPG Stat Points allocation
-  const allocateStat = (statName: keyof typeof stats) => {
+  function allocateStat(statName: keyof typeof stats) {
     if (unusedPoints <= 0) return;
 
     gameAudio.playChime();
@@ -830,10 +837,10 @@ export default function App() {
     });
 
     appendSystemMessage(`已將 1 點素質分配到 ${String(statName)}。`);
-  };
+  }
 
   // Undo the most recent manual allocation (#8 — recover from mis-clicks)
-  const undoStat = () => {
+  function undoStat() {
     if (statHistory.length === 0) return;
     const last = statHistory[statHistory.length - 1];
 
@@ -852,10 +859,10 @@ export default function App() {
     }
 
     appendSystemMessage(`已撤銷對 ${String(last)} 的加點。`);
-  };
+  }
 
   // Helper to trigger random coordinates warp
-  const triggerRandomTeleport = () => {
+  function triggerRandomTeleport() {
     if (gameControllerRef.current) {
       const angle = Math.random() * Math.PI * 2;
       const radius = 5 + Math.random() * 20;
@@ -869,9 +876,9 @@ export default function App() {
       
       appendSystemMessage(`隨機傳送啟動，已移動到座標 (${Math.round(x)}, ${Math.round(z)})。`);
     }
-  };
+  }
 
-  const sendNpcMessage = async (message: string) => {
+  async function sendNpcMessage(message: string) {
     if (!activeNPC || !isNpcId(activeNPC.id)) return;
 
     const npcId = activeNPC.id;
@@ -940,12 +947,12 @@ export default function App() {
     } finally {
       setNpcLoadingId(null);
     }
-  };
+  }
 
-  const handleNpcCustomSubmit = (event: React.FormEvent) => {
+  function handleNpcCustomSubmit(event: React.FormEvent) {
     event.preventDefault();
     void sendNpcMessage(npcInput);
-  };
+  }
 
   const completedQuestCount = quests.filter((q) => q.completed).length;
   const battleExpToNext = Math.max(120, level * 140);
@@ -999,6 +1006,18 @@ export default function App() {
       {plotPrompt && (
         <div className="absolute bottom-44 left-1/2 z-30 -translate-x-1/2 rounded-lg border border-amber-300/50 bg-slate-900/85 px-4 py-2 text-sm font-bold text-amber-200 shadow-xl backdrop-blur">
           {plotPrompt}
+        </div>
+      )}
+
+      {zone === 'forest' && (
+        <div className="pointer-events-none absolute bottom-5 left-1/2 z-30 hidden -translate-x-1/2 items-center gap-3 rounded-xl border border-violet-200/20 bg-slate-950/72 px-4 py-2 text-xs font-bold text-violet-100 shadow-2xl backdrop-blur md:flex">
+          <Crosshair className="h-4 w-4 text-fuchsia-200" />
+          <span>點選怪物鎖定並靠近</span>
+          <span className="h-1 w-1 rounded-full bg-slate-500" />
+          <span className="font-mono text-amber-200">F</span>
+          <span>連續攻擊</span>
+          <span className="h-1 w-1 rounded-full bg-slate-500" />
+          <span>掉落物會自動收入戰利品</span>
         </div>
       )}
 
@@ -1086,525 +1105,98 @@ export default function App() {
       )}
 
       {showStatsPanel && (
-      <div className={`absolute left-4 top-16 z-30 w-[min(23.5rem,calc(100vw-2rem))] space-y-3 ${!audioStarted ? 'mt-20' : ''}`} id="hud-stats-sheet">
-        <section className="hud-panel rounded-xl p-4">
-          <div className="flex items-start gap-3">
-            <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-slate-950/70 shadow-inner">
-              <Shield className="h-7 w-7 text-amber-300" />
-              <span className="absolute -bottom-2 rounded-md bg-amber-300 px-2 py-0.5 text-[0.62rem] font-black text-slate-950">
-                Lv {level}
-              </span>
-            </div>
+        <div className={`absolute left-4 top-16 z-30 w-[min(23.5rem,calc(100vw-2rem))] space-y-3 ${!audioStarted ? 'mt-20' : ''}`} id="hud-stats-sheet">
+          <CharacterStatsPanel
+            level={level}
+            playerName={playerName}
+            onPlayerNameChange={(name) => {
+              setPlayerName(name);
+              gameControllerRef.current?.setNickname(name);
+            }}
+            jobClass={jobClass}
+            zeny={zeny}
+            collection={collection}
+            hp={hp}
+            maxHp={maxHp}
+            sp={sp}
+            maxSp={maxSp}
+            battleExp={battleExp}
+            monsterKills={monsterKills}
+            loot={loot}
+            character={character}
+            onCharacterChange={(key) => handleCharacterChange(key)}
+            petOn={petOn}
+            onPetToggle={handlePetToggle}
+          />
 
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
-                {isEditingName ? (
-                  <input
-                    type="text"
-                    value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
-                    onBlur={() => { setIsEditingName(false); gameControllerRef.current?.setNickname(playerName); }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { setIsEditingName(false); gameControllerRef.current?.setNickname(playerName); } }}
-                    className="input-field max-w-[11rem] rounded-md px-2 py-1 text-sm font-bold"
-                    autoFocus
-                  />
-                ) : (
-                  <button
-                    onClick={() => setIsEditingName(true)}
-                    className="truncate text-left text-base font-bold text-slate-50 transition hover:text-cyan-200"
-                    title="重新命名角色"
-                  >
-                    {playerName}
-                  </button>
-                )}
-                <span className="shrink-0 rounded-md border border-cyan-300/20 bg-cyan-300/10 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wider text-cyan-100">
-                  {jobClass}
-                </span>
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-rose-300" />
-                  <span className="font-mono text-slate-200">X:{coords.x} Z:{coords.z}</span>
-                </span>
-                <span className="flex items-center gap-1.5" title="橡實（遊戲貨幣）">
-                  <Coins className="h-3.5 w-3.5 text-amber-300" />
-                  <span className="font-mono text-amber-200">{zeny} 橡實</span>
-                </span>
-                <span className="flex items-center gap-1.5" title="廣場上可拾取的發光收集物件">
-                  <Sparkles className="h-3.5 w-3.5 text-cyan-200" />
-                  <span className="font-mono text-cyan-100">收集 {collection.total}/{collectibleTotal}</span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-3 gap-2 text-[0.66rem]">
-            <div className="rounded-lg border border-rose-300/15 bg-rose-300/10 px-2 py-1.5 text-rose-100">
-              藥水 <span className="font-mono font-bold">{collection.potion}</span>
-            </div>
-            <div className="rounded-lg border border-cyan-300/15 bg-cyan-300/10 px-2 py-1.5 text-cyan-100">
-              符文 <span className="font-mono font-bold">{collection.rune}</span>
-            </div>
-            <div className="rounded-lg border border-amber-300/15 bg-amber-300/10 px-2 py-1.5 text-amber-100">
-              票券 <span className="font-mono font-bold">{collection.voucher}</span>
-            </div>
-          </div>
-
-          <div className="mt-5 space-y-3">
-            <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-rose-200"><HeartPulse className="h-3.5 w-3.5" /> HP</span>
-                <span className="font-mono text-slate-300">{hp} / {maxHp}</span>
-              </div>
-              <div className="meter-track">
-                <div className="h-full bg-gradient-to-r from-rose-500 to-amber-300 transition-all duration-300" style={{ width: `${hpPercent}%` }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-cyan-200"><Droplets className="h-3.5 w-3.5" /> SP</span>
-                <span className="font-mono text-slate-300">{sp} / {maxSp}</span>
-              </div>
-              <div className="meter-track">
-                <div className="h-full bg-gradient-to-r from-sky-500 to-teal-300 transition-all duration-300" style={{ width: `${spPercent}%` }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-violet-200"><Sword className="h-3.5 w-3.5" /> 戰鬥 EXP</span>
-                <span className="font-mono text-slate-300">{battleExp} / {battleExpToNext}</span>
-              </div>
-              <div className="meter-track">
-                <div className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-300 transition-all duration-300" style={{ width: `${battleExpPercent}%` }} />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 rounded-lg border border-violet-300/15 bg-violet-300/8 p-2.5">
-            <div className="mb-2 flex items-center justify-between text-[0.68rem] font-bold text-violet-100">
-              <span className="flex items-center gap-1.5"><Sword className="h-3.5 w-3.5" /> 戰鬥成果</span>
-              <span className="font-mono text-fuchsia-100">擊倒 {monsterKills}</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5 text-[0.62rem]">
-              <div className="rounded-md border border-emerald-300/15 bg-emerald-300/10 px-2 py-1 text-emerald-100">
-                星露草 <span className="font-mono font-bold">{loot.starHerb}</span>
-              </div>
-              <div className="rounded-md border border-cyan-300/15 bg-cyan-300/10 px-2 py-1 text-cyan-100">
-                風晶 <span className="font-mono font-bold">{loot.windShard}</span>
-              </div>
-              <div className="rounded-md border border-pink-300/15 bg-pink-300/10 px-2 py-1 text-pink-100">
-                護符 <span className="font-mono font-bold">{loot.charmFragment}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-slate-500">
-              <Shield className="h-3.5 w-3.5" />
-              外觀
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {CHARACTERS.map((c) => (
-                <button
-                  key={c.key}
-                  onClick={() => handleCharacterChange(c.key)}
-                  data-active={character === c.key}
-                  className="rounded-lg border border-slate-700/55 bg-slate-950/40 px-1 py-1.5 text-[0.66rem] font-bold text-slate-300 transition hover:bg-slate-800 data-[active=true]:border-amber-300/60 data-[active=true]:bg-amber-300/15 data-[active=true]:text-amber-200"
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={handlePetToggle}
-              data-active={petOn}
-              className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700/55 bg-slate-950/40 px-2 py-1.5 text-[0.66rem] font-bold text-slate-300 transition hover:bg-slate-800 data-[active=true]:border-pink-300/60 data-[active=true]:bg-pink-300/15 data-[active=true]:text-pink-200"
-            >
-              <PawPrint className="h-3.5 w-3.5" />
-              {petOn ? '收回寵物' : '召喚寵物'}
-            </button>
-          </div>
-        </section>
-
-        <section className="hud-panel hidden rounded-xl p-4 sm:block">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-teal-200" />
-              <span className="hud-title">素質</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={undoStat}
-                disabled={statHistory.length === 0}
-                className="flex items-center gap-1 rounded-md border border-slate-600/60 bg-slate-800/70 px-2 py-1 text-[0.66rem] font-bold text-slate-300 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-                title="撤銷上一次加點"
-              >
-                <Undo2 className="h-3.5 w-3.5" /> 撤銷
-              </button>
-              <span className={`rounded-md px-2 py-1 text-[0.68rem] font-bold ${unusedPoints > 0 ? 'bg-amber-300 text-slate-950' : 'bg-slate-800/80 text-slate-400'}`}>
-                {unusedPoints} 點
-              </span>
-              <button
-                onClick={() => setStatsCollapsed((v) => !v)}
-                className="icon-button shrink-0"
-                title={statsCollapsed ? '展開素質' : '收合素質'}
-              >
-                {statsCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          {!statsCollapsed && (
-          <div className="grid grid-cols-2 gap-2">
-            {Object.entries(stats).map(([key, value]) => (
-              <div key={key} className="flex items-center justify-between gap-2 rounded-lg border border-slate-700/55 bg-slate-950/38 p-2">
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-xs font-bold text-slate-100">{key}</span>
-                    <span className="font-mono text-sm font-black text-amber-200">{value}</span>
-                  </div>
-                  <div className="mt-0.5 truncate text-[0.64rem] text-slate-500">{statDescriptions[key]}</div>
-                </div>
-                <button
-                  onClick={() => allocateStat(key as any)}
-                  disabled={unusedPoints <= 0}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-300/25 bg-amber-300/12 text-amber-200 transition hover:bg-amber-300 hover:text-slate-950 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-900/50 disabled:text-slate-600"
-                  title={`提升 ${key}`}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-          )}
-        </section>
-      </div>
-  )}
-
-  {showRightPanels && (
-      <div className="absolute right-4 top-16 z-30 flex w-[13.75rem] flex-col gap-3" id="minimap-radar">
-        <section className="hud-panel rounded-xl p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="hud-title flex items-center gap-2">
-              <Compass className="h-4 w-4 text-cyan-200" />
-              小地圖
-            </span>
-            <span className="rounded-md bg-slate-950/60 px-2 py-1 font-mono text-[0.64rem] text-slate-400">80u</span>
-          </div>
-
-          <div className="mx-auto h-[150px] w-[150px] overflow-hidden rounded-full border border-cyan-100/18 bg-emerald-950/35 shadow-inner">
-            <canvas ref={minimapCanvasRef} width={150} height={150} className="block" />
-          </div>
-
-          <div className="mt-3 grid grid-cols-4 gap-1 text-[0.62rem] text-slate-400">
-            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-300" /> 我</span>
-            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-sm bg-rose-400" /> NPC</span>
-            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-violet-400" /> 怪</span>
-            <span className="flex items-center justify-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-cyan-300" /> 物</span>
-          </div>
-        </section>
-
-        <section className="hud-panel rounded-xl p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="hud-title flex items-center gap-2">
-              <Flag className="h-4 w-4 text-amber-200" />
-              任務
-            </span>
-            <span className="rounded-md bg-teal-300/12 px-2 py-1 font-mono text-[0.64rem] font-bold text-teal-100">
-              {completedQuestCount}/{quests.length}
-            </span>
-          </div>
-
-          <div className="max-h-[8.5rem] space-y-2 overflow-y-auto pr-1 scroll-slim">
-            {quests.map((q) => {
-              const liveProgress = q.id === 'slay_monsters'
-                ? Math.min(monsterKills, q.targetCount)
-                : q.id === 'gather_loot'
-                  ? Math.min(loot.starHerb + loot.windShard + loot.charmFragment, q.targetCount)
-                  : q.id === 'fishing_intro'
-                    ? Math.min(fishCount, q.targetCount)
-                    : q.progress;
-
-              return (
-                <div key={q.id} className="rounded-lg border border-slate-700/45 bg-slate-950/34 p-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className={`text-xs font-bold leading-snug ${q.completed ? 'text-slate-500 line-through' : 'text-slate-100'}`}>
-                      {q.title}
-                    </span>
-                    <span className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-1 text-[0.62rem] font-bold ${q.completed ? 'bg-emerald-300 text-emerald-950' : 'bg-slate-800 text-slate-400'}`}>
-                      {q.completed ? <Check className="h-3.5 w-3.5" /> : `${liveProgress}/${q.targetCount}`}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[0.67rem] leading-snug text-slate-500">{q.description}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-      )}
-
-      {activeNPC && activeNpcProfile && (
-        <div className="hud-panel absolute bottom-[11.25rem] left-1/2 z-30 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl p-4" id="dialogue-box">
-          <div className="flex items-start gap-3">
-            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${activeNPC.color} text-lg font-black text-slate-950 shadow-inner`}>
-              {activeNpcProfile.displayName[0]}
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-slate-50">{activeNpcProfile.displayName}</div>
-                  <div className="mt-1 text-[0.68rem] font-bold uppercase tracking-wider text-rose-100">{activeNpcProfile.role}</div>
-                  <div className="mt-1 text-[0.64rem] text-slate-400">已靠近 · 點選下方選項或按 <span className="font-mono text-cyan-200">E</span> 聽招呼</div>
-                </div>
-                <button
-                  onClick={() => setActiveNPC(null)}
-                  className="icon-button"
-                  title="關閉對話"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="scroll-slim mt-3 max-h-[9.5rem] space-y-2 overflow-y-auto pr-1">
-                <div className="mr-8 rounded-lg border border-slate-700/55 bg-slate-950/36 px-3 py-2 text-xs leading-relaxed text-slate-300">
-                  {activeNpcProfile.openingLine}
-                </div>
-
-                {activeNpcMessages.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${
-                      entry.role === 'player'
-                        ? 'ml-8 bg-cyan-300 text-slate-950'
-                        : 'mr-8 border border-slate-700/55 bg-slate-950/36 text-slate-300'
-                    }`}
-                  >
-                    {entry.text}
-                  </div>
-                ))}
-
-                {npcLoadingId === activeNpcProfile.id && (
-                  <div className="mr-8 rounded-lg border border-slate-700/55 bg-slate-950/36 px-3 py-2 text-xs text-slate-400">
-                    正在思考回覆...
-                  </div>
-                )}
-                <div ref={npcChatEndRef} />
-              </div>
-
-              {npcError && (
-                <div className="mt-2 rounded-lg border border-rose-300/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
-                  {npcError}
-                </div>
-              )}
-
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {activeNpcProfile.quickReplies.map((reply) => (
-                  <button
-                    key={reply}
-                    onClick={() => void sendNpcMessage(reply)}
-                    disabled={npcLoadingId === activeNpcProfile.id}
-                    className="rounded-lg border border-cyan-300/18 bg-cyan-300/10 px-3 py-2 text-left text-[0.68rem] font-bold text-cyan-100 transition hover:bg-cyan-300 hover:text-slate-950 disabled:cursor-wait disabled:opacity-55"
-                  >
-                    {reply}
-                  </button>
-                ))}
-              </div>
-
-              <form onSubmit={handleNpcCustomSubmit} className="mt-3 flex gap-2">
-                <input
-                  type="text"
-                  value={npcInput}
-                  onChange={(event) => setNpcInput(event.target.value)}
-                  placeholder={`和${activeNpcProfile.displayName}說些什麼`}
-                  disabled={npcLoadingId === activeNpcProfile.id}
-                  className="input-field min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
-                />
-                <button
-                  type="submit"
-                  disabled={npcLoadingId === activeNpcProfile.id || !npcInput.trim()}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-300 text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
-                  title="送出 NPC 對話"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
-          </div>
+          <StatsAllocationPanel
+            unusedPoints={unusedPoints}
+            stats={stats}
+            allocateStat={allocateStat}
+            undoStat={undoStat}
+            canUndo={statHistory.length > 0}
+          />
         </div>
       )}
 
+  {showRightPanels && (
+    <div className="absolute right-4 top-16 z-30 flex w-[13.75rem] flex-col gap-3" id="minimap-radar">
+      <MinimapPanel canvasRef={minimapCanvasRef} />
+      <QuestPanel
+        quests={quests}
+        completedQuestCount={completedQuestCount}
+        monsterKills={monsterKills}
+        loot={loot}
+        fishCount={fishCount}
+      />
+    </div>
+  )}
+
+      <NpcDialoguePanel
+        activeNPC={activeNPC}
+        activeNpcProfile={activeNpcProfile}
+        npcPanelOpen={npcPanelOpen}
+        setNpcPanelOpen={setNpcPanelOpen}
+        activeNpcMessages={activeNpcMessages}
+        npcLoadingId={npcLoadingId}
+        npcError={npcError}
+        npcInput={npcInput}
+        setNpcInput={setNpcInput}
+        sendNpcMessage={sendNpcMessage}
+        handleNpcCustomSubmit={handleNpcCustomSubmit}
+        npcChatEndRef={npcChatEndRef}
+      />
+
       <div className="pointer-events-none absolute inset-0 z-20">
-        <section className="hud-panel pointer-events-auto absolute bottom-4 left-4 flex max-h-[14rem] w-[min(32rem,calc(100vw-2rem))] min-h-0 flex-col rounded-xl p-3" id="chat-logs-console">
-          <div className={`flex items-center justify-between gap-3 ${logCollapsed ? '' : 'mb-2'}`}>
-            <span className="hud-title flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-amber-200" />
-              世界日誌
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="hidden text-[0.66rem] text-slate-500 sm:inline">指令：heal、zeny</span>
-              <button
-                onClick={() => setLogCollapsed((v) => !v)}
-                className="icon-button shrink-0"
-                title={logCollapsed ? '展開世界日誌' : '收合世界日誌'}
-              >
-                {logCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          {!logCollapsed && (<>
-          <div className="scroll-slim min-h-[3.5rem] flex-1 space-y-1 overflow-y-auto pr-1 font-mono text-[0.68rem] leading-relaxed" id="logs-scroller">
-            {chatLog.map((log) => {
-              let textClass = 'text-slate-300';
-              if (log.type === 'system') textClass = 'text-cyan-200 font-semibold';
-              if (log.type === 'npc') textClass = 'text-rose-200';
-              if (log.type === 'player') textClass = 'text-amber-200';
-              if (log.type === 'ambient') textClass = 'text-teal-200 italic';
-
-              return (
-                <div key={log.id} className="flex items-start gap-2">
-                  <span className="shrink-0 text-slate-600">[{log.timestamp}]</span>
-                  <span className="shrink-0 font-bold text-slate-400">{log.sender}</span>
-                  <span className={textClass}>{log.text}</span>
-                </div>
-              );
-            })}
-            <div ref={logsEndRef} />
-          </div>
-
-          <form onSubmit={handleSendChat} className="mt-3 flex gap-2">
-            <input
-              type="text"
-              placeholder="輸入訊息或指令"
-              value={inputChat}
-              onChange={(e) => setInputChat(e.target.value)}
-              id="input-chat"
-              className="input-field min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
-            />
-            <button
-              type="submit"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-300 text-slate-950 transition hover:bg-amber-300"
-              title="送出訊息"
-            >
-              <Send className="h-4 w-4" />
-            </button>
-          </form>
-          </>)}
-        </section>
+        <WorldLogPanel
+          chatLog={chatLog}
+          inputChat={inputChat}
+          setInputChat={setInputChat}
+          handleSendChat={handleSendChat}
+          logsEndRef={logsEndRef}
+        />
 
         {showRightPanels && (
-        <section className="hud-panel pointer-events-auto absolute bottom-[5.5rem] right-4 w-[19rem] rounded-xl p-4" id="settings-panel">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="hud-title flex items-center gap-2">
-              <Settings className="h-4 w-4 text-slate-300" />
-              設定
-            </span>
-            <button onClick={() => setShowHelpPanel(!showHelpPanel)} className="icon-button" title="操作說明">
-              <HelpCircle className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
-                <span className="flex items-center gap-1.5"><Volume2 className="h-3.5 w-3.5 text-cyan-200" /> 音樂</span>
-                <span className="font-mono">{Math.round(musicVolume * 100)}%</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input type="range" min="0" max="0.6" step="0.05" value={musicVolume} onChange={handleMusicVolumeChange} className="range-field w-full" />
-                <button onClick={toggleMusic} className="icon-button" title={musicPlaying ? '關閉音樂' : '播放音樂'}>
-                  {musicPlaying ? <Volume2 className="h-4 w-4 text-amber-200" /> : <VolumeX className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
-                <span className="flex items-center gap-1.5"><Sword className="h-3.5 w-3.5 text-rose-200" /> 音效</span>
-                <span className="font-mono">{Math.round(sfxVolume * 100)}%</span>
-              </div>
-              <input type="range" min="0" max="1" step="0.1" value={sfxVolume} onChange={handleSfxVolumeChange} className="range-field w-full" />
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-slate-500">
-                <Clock className="h-3.5 w-3.5" />
-                時間
-              </div>
-              <div className="segmented grid-cols-3">
-                <button onClick={() => handleTimeOfDay('day')} className="segmented-button flex items-center justify-center gap-1" data-active={timeOfDay === 'day'}>
-                  <Sun className="h-3.5 w-3.5" /> 白天
-                </button>
-                <button onClick={() => handleTimeOfDay('sunset')} className="segmented-button flex items-center justify-center gap-1" data-active={timeOfDay === 'sunset'}>
-                  <Sparkles className="h-3.5 w-3.5" /> 黃昏
-                </button>
-                <button onClick={() => handleTimeOfDay('night')} className="segmented-button flex items-center justify-center gap-1" data-active={timeOfDay === 'night'}>
-                  <Moon className="h-3.5 w-3.5" /> 夜晚
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-slate-500">
-                <Sparkles className="h-3.5 w-3.5" />
-                畫質
-              </div>
-              <div className="segmented grid-cols-2">
-                <button onClick={() => handleQualityChange('low')} className="segmented-button" data-active={graphicQuality === 'low'}>效能</button>
-                <button onClick={() => handleQualityChange('high')} className="segmented-button" data-active={graphicQuality === 'high'}>高畫質</button>
-              </div>
-            </div>
-
-            <button
-              onClick={triggerRandomTeleport}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-teal-300/25 bg-teal-300/10 px-3 py-2 text-xs font-bold uppercase tracking-wider text-teal-100 transition hover:bg-teal-300 hover:text-slate-950"
-            >
-              <Wand2 className="h-4 w-4" />
-              傳送
-            </button>
-          </div>
-        </section>
+          <SettingsPanel
+            musicVolume={musicVolume}
+            sfxVolume={sfxVolume}
+            musicPlaying={musicPlaying}
+            timeOfDay={timeOfDay}
+            graphicQuality={graphicQuality}
+            showHelpPanel={showHelpPanel}
+            setShowHelpPanel={setShowHelpPanel}
+            handleMusicVolumeChange={handleMusicVolumeChange}
+            handleSfxVolumeChange={handleSfxVolumeChange}
+            toggleMusic={toggleMusic}
+            handleTimeOfDay={handleTimeOfDay}
+            handleQualityChange={handleQualityChange}
+            triggerRandomTeleport={triggerRandomTeleport}
+          />
         )}
       </div>
 
       {showHelpPanel && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-md">
-          <div className="hud-panel w-[min(34rem,100%)] rounded-xl p-5 text-slate-300">
-            <div className="mb-4 flex items-center justify-between gap-4">
-              <span className="flex items-center gap-2 text-base font-bold text-slate-50">
-                <HelpCircle className="h-5 w-5 text-cyan-200" />
-                操作說明
-              </span>
-              <button onClick={() => setShowHelpPanel(false)} className="text-slate-500 hover:text-rose-400">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="grid gap-2 text-sm sm:grid-cols-2">
-              {[
-                ['點擊 / 觸控地面', '角色走到該處（主要操作）'],
-                ['WASD / 方向鍵', '移動（電腦）'],
-                ['虛擬搖桿', '移動（手機）'],
-                ['空白鍵 / B', '跳躍'],
-                ['F / A', '揮劍'],
-                ['E / A', '與 NPC 或農地互動'],
-              ].map(([key, label]) => (
-                <div key={key} className="rounded-lg border border-slate-700/55 bg-slate-950/36 p-3">
-                  <div className="font-mono text-xs font-bold text-cyan-100">{key}</div>
-                  <div className="mt-1 text-xs text-slate-400">{label}</div>
-                </div>
-              ))}
-            </div>
-
-            <button onClick={() => setShowHelpPanel(false)} className="mt-5 w-full rounded-lg bg-cyan-300 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-amber-300">
-              回到廣場
-            </button>
-          </div>
-        </div>
+        <HelpPanel onClose={() => setShowHelpPanel(false)} />
       )}
 
       {/* Mobile Controls Overlay */}
@@ -1627,7 +1219,8 @@ export default function App() {
         <div className="flex gap-4 pointer-events-auto">
           {/* A Button (Interact / Attack) */}
           <button 
-            className="w-16 h-16 rounded-full bg-slate-900/60 border-2 border-white/20 active:bg-white/30 backdrop-blur-sm flex items-center justify-center text-white/80 font-bold shadow-lg text-xl"
+            className="action-button"
+            title="攻擊 / 互動"
             onPointerDown={(e) => {
               e.preventDefault();
               const gc = gameControllerRef.current;
@@ -1637,11 +1230,13 @@ export default function App() {
               else gc.triggerSwordSwing();
             }}
           >
-            A
+            <Sword className="h-6 w-6" />
+            <span className="absolute -bottom-5 text-[0.62rem] font-black text-white/75">攻擊</span>
           </button>
           {/* B Button (Jump) */}
           <button 
-            className="w-16 h-16 rounded-full bg-slate-900/60 border-2 border-white/20 active:bg-white/30 backdrop-blur-sm flex items-center justify-center text-white/80 font-bold shadow-lg mb-8 text-xl"
+            className="action-button mb-8"
+            title="跳躍"
             onPointerDown={(e) => {
               e.preventDefault();
               if (gameControllerRef.current) {
@@ -1649,7 +1244,8 @@ export default function App() {
               }
             }}
           >
-            B
+            <ChevronUp className="h-7 w-7" />
+            <span className="absolute -bottom-5 text-[0.62rem] font-black text-white/75">跳躍</span>
           </button>
         </div>
       </div>
